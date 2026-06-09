@@ -179,6 +179,11 @@ async def get_settings() -> dict[str, Any]:
 async def update_settings(patch: SettingsPatch) -> dict[str, Any]:
     global _cfg
     updates = {k: v for k, v in patch.model_dump().items() if v is not None}
+    # GET /settings masks keys ("sk-or-***"). A client that reads settings and
+    # posts the object back must not overwrite real keys with the mask.
+    for key_field in ("openrouter_api_key", "groq_api_key"):
+        if updates.get(key_field) in ("sk-or-***", "gsk-***"):
+            del updates[key_field]
     _cfg = {**_cfg, **updates}
     config_module.save(_cfg)
     return await get_settings()
@@ -256,6 +261,10 @@ async def stop_recording(body: StopRequest | None = None) -> TranscriptResponse:
     if _active_stop is not None and not _active_stop.done():
         _active_stop.cancel()
     _active_stop = asyncio.current_task()
+    # This request's recorder, held locally. A superseding /start_recording can
+    # replace the global `_recorder` while we're suspended at an await — all
+    # cleanup must target ours, never the new one.
+    rec = _recorder
     # recorder may have been auto-stopped by the watchdog (max duration exceeded)
     # but frames are still in memory — proceed to transcribe what was captured
 
@@ -270,44 +279,48 @@ async def stop_recording(body: StopRequest | None = None) -> TranscriptResponse:
     stream_metrics: dict | None = None
     stream_error: str | None = None
 
-    if streaming_session is not None:
-        try:
-            streamed_text, stream_metrics = await asyncio.wait_for(
-                streaming_session.finalize(),
-                timeout=_TRANSCRIBE_TIMEOUT_S,
-            )
-            print(
-                f"[murmur] streaming finalize — chunks: {stream_metrics['chunks']}  "
-                f"failed: {stream_metrics['failed_chunks']}  "
-                f"latencies_ms: {stream_metrics['chunk_latencies_ms']}"
-            )
-        except (asyncio.TimeoutError, Exception) as e:
-            stream_error = str(e)
-            print(f"[murmur] streaming failed, falling back to batch: {e}")
-            # Clean up any lingering tasks; finalize might have left some.
-            await streaming_session.abort()
-
-    audio = _recorder.stop()
-    _recorder = None
-    t_stop = time.perf_counter()
-
-    original_samples = audio.size
-    audio = trim_silence(audio, sample_rate=_cfg["sample_rate"])
-    trim_ratio = audio.size / max(1, original_samples)
-    t_vad = time.perf_counter()
-
-    use_ctx = bool(_cfg.get("use_clipboard_context", True))
-    max_chars = int(_cfg.get("context_max_chars", 4000) or 0)
-    raw_context = (body.context if body else None) if use_ctx else None
-    if raw_context and max_chars > 0:
-        raw_context = raw_context[:max_chars]
-    context_nouns = _extract_proper_nouns(raw_context)
-    app_bundle_id = body.app_bundle_id if body else None
-    app_name = body.app_name if body else None
-    if app_name or app_bundle_id:
-        print(f"[murmur] app context — name: {app_name!r}  bundle: {app_bundle_id!r}")
-
+    # The streaming finalize below awaits BEFORE the recorder is stopped, so a
+    # cancellation there must still release the mic — hence everything from
+    # here down lives inside one try whose finally handles that.
     try:
+        if streaming_session is not None:
+            try:
+                streamed_text, stream_metrics = await asyncio.wait_for(
+                    streaming_session.finalize(),
+                    timeout=_TRANSCRIBE_TIMEOUT_S,
+                )
+                print(
+                    f"[murmur] streaming finalize — chunks: {stream_metrics['chunks']}  "
+                    f"failed: {stream_metrics['failed_chunks']}  "
+                    f"latencies_ms: {stream_metrics['chunk_latencies_ms']}"
+                )
+            except (asyncio.TimeoutError, Exception) as e:
+                stream_error = str(e)
+                print(f"[murmur] streaming failed, falling back to batch: {e}")
+                # Clean up any lingering tasks; finalize might have left some.
+                await streaming_session.abort()
+
+        audio = rec.stop()
+        if _recorder is rec:
+            _recorder = None
+        t_stop = time.perf_counter()
+
+        original_samples = audio.size
+        audio = trim_silence(audio, sample_rate=_cfg["sample_rate"])
+        trim_ratio = audio.size / max(1, original_samples)
+        t_vad = time.perf_counter()
+
+        use_ctx = bool(_cfg.get("use_clipboard_context", True))
+        max_chars = int(_cfg.get("context_max_chars", 4000) or 0)
+        raw_context = (body.context if body else None) if use_ctx else None
+        if raw_context and max_chars > 0:
+            raw_context = raw_context[:max_chars]
+        context_nouns = _extract_proper_nouns(raw_context)
+        app_bundle_id = body.app_bundle_id if body else None
+        app_name = body.app_name if body else None
+        if app_name or app_bundle_id:
+            print(f"[murmur] app context — name: {app_name!r}  bundle: {app_bundle_id!r}")
+
         tb = _cfg.get("transcription_backend", "local")
         if streamed_text is not None:
             # Streaming finalize succeeded — skip the batch transcribe entirely.
@@ -368,6 +381,7 @@ async def stop_recording(body: StopRequest | None = None) -> TranscriptResponse:
         polish_min_chars = int(_cfg.get("polish_min_chars", 0) or 0)
         pb = _cfg.get("polishing_backend", "auto")
         polish_skipped = len(raw.strip()) < polish_min_chars or pb == "off"
+        polish_error: str | None = None
         if polish_skipped:
             polished = raw
         else:
@@ -380,16 +394,31 @@ async def stop_recording(body: StopRequest | None = None) -> TranscriptResponse:
             else:  # "auto": prefer Groq if key present, else OpenRouter
                 polish_key = groq_key if groq_key else or_key
                 polish_url = GROQ_URL if groq_key else None
-            polished = await polish(
-                raw,
-                model=_cfg.get("polishing_model") or None,
-                api_key=polish_key,
-                prompt=_cfg["polishing_prompt"],
-                context_snippet=raw_context,
-                app_bundle_id=app_bundle_id,
-                app_name=app_name,
-                **{"url": polish_url} if polish_url else {},
-            )
+            if not polish_key:
+                # No key for the chosen backend: skip, as the config docs
+                # promise, instead of erroring out of the whole request.
+                polished = raw
+                polish_skipped = True
+            else:
+                try:
+                    polished = await polish(
+                        raw,
+                        model=_cfg.get("polishing_model") or None,
+                        api_key=polish_key,
+                        prompt=_cfg["polishing_prompt"],
+                        context_snippet=raw_context,
+                        app_bundle_id=app_bundle_id,
+                        app_name=app_name,
+                        **{"url": polish_url} if polish_url else {},
+                    )
+                except Exception as e:
+                    # A polish failure (provider down, rate limit, no network)
+                    # must never lose the dictation — fall back to the raw
+                    # transcript. CancelledError is BaseException and still
+                    # propagates.
+                    polish_error = str(e)
+                    print(f"[murmur] polish failed, using raw transcript: {e}")
+                    polished = raw
         # Substitutions go after polish so the LLM never sees raw symbols (which
         # could confuse small models) and can't undo our replacements.
         polished = _apply_substitutions(polished, _cfg.get("substitutions"))
@@ -432,6 +461,8 @@ async def stop_recording(body: StopRequest | None = None) -> TranscriptResponse:
             "total": int((t_clip - t0) * 1000),
         }
         polish_label = f"polish: {elapsed['polish']}ms" + (" (skipped)" if polish_skipped else "")
+        if polish_error is not None:
+            polish_label += f" (failed: {polish_error[:40]})"
         transcribe_label = f"transcribe: {elapsed['transcribe']}ms"
         if streamed_text is not None:
             transcribe_label += f" (streamed, {stream_metrics['chunks']} chunks)"
@@ -466,6 +497,25 @@ async def stop_recording(body: StopRequest | None = None) -> TranscriptResponse:
             _recycle_transcribe_pool(reason="cancelled while transcribing")
         raise
     finally:
+        # Cancellation can land during the streaming finalize await, before
+        # rec.stop() ran. Release the mic here, or it stays open until the
+        # next recording or the 10-minute watchdog. `rec` is this request's
+        # recorder specifically — a superseding /start_recording may already
+        # own a fresh one in the global, which must not be touched.
+        if rec.is_running:
+            try:
+                rec.stop()
+            except Exception:
+                pass
+            if _recorder is rec:
+                _recorder = None
+            if streaming_session is not None:
+                # Kill stray chunk tasks too. Guarded: awaiting inside the
+                # finally of a cancelled task can re-raise CancelledError.
+                try:
+                    await streaming_session.abort()
+                except (asyncio.CancelledError, Exception):
+                    pass
         # Only clear if we're still the registered active task. A newer stop may
         # have already replaced us — don't stomp its registration.
         if _active_stop is asyncio.current_task():

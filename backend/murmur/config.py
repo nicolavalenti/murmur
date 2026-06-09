@@ -10,7 +10,7 @@ DEFAULTS: dict[str, Any] = {
     "whisper_model": "mlx-community/whisper-large-v3-turbo",
     "openrouter_api_key": os.environ.get("OPENROUTER_API_KEY", ""),
     "groq_api_key": os.environ.get("GROQ_API_KEY", ""),
-    "polishing_model": "google/gemini-2.0-flash-001",
+    "polishing_model": "meta-llama/llama-4-scout-17b-16e-instruct",
     "polishing_prompt": (
         "You are a transcript formatter, not an assistant. The user message "
         "contains a voice transcript wrapped in <transcript>...</transcript> tags. "
@@ -100,6 +100,13 @@ def load() -> dict[str, Any]:
 
 
 def save(cfg: dict[str, Any]) -> None:
+    """Persist only values that differ from DEFAULTS. Writing the full merged
+    dict would freeze every default at first-save time: load() lets stored
+    values shadow DEFAULTS, so code updates to a default (new polish prompt,
+    new model) would silently never take effect."""
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    delta = {k: v for k, v in cfg.items() if k not in DEFAULTS or DEFAULTS[k] != v}
     with CONFIG_PATH.open("w") as f:
-        json.dump(cfg, f, indent=2)
+        json.dump(delta, f, indent=2)
+    # The file can hold API keys — keep it owner-readable only.
+    CONFIG_PATH.chmod(0o600)

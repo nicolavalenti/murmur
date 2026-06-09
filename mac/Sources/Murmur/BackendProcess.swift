@@ -10,6 +10,8 @@ import Foundation
 final class BackendProcess {
     private var task: Process?
     private let backendDir: String
+    private var restartAttempts = 0
+    private var lastStart = Date.distantPast
 
     init() {
         let envDir = ProcessInfo.processInfo.environment["MURMUR_BACKEND_DIR"]
@@ -47,17 +49,31 @@ final class BackendProcess {
 
         // Auto-restart if the process crashes or is killed unexpectedly.
         proc.terminationHandler = { [weak self] _ in
-            guard let self else { return }
-            self.task = nil
-            print("[murmur] backend exited — restarting in 1s")
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-                self.start()
+            // Hop to main: this fires on a background thread, and these
+            // properties are otherwise touched from the main thread.
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.task = nil
+                // A run that survived 10s was healthy — reset the backoff so a
+                // one-off crash still restarts quickly. Without backoff, a
+                // broken venv or moved repo means a respawn loop every second,
+                // forever.
+                if Date().timeIntervalSince(self.lastStart) > 10 {
+                    self.restartAttempts = 0
+                }
+                self.restartAttempts += 1
+                let delay = min(30.0, pow(2.0, Double(self.restartAttempts - 1)))
+                print("[murmur] backend exited — restarting in \(Int(delay))s (attempt \(self.restartAttempts))")
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                    self.start()
+                }
             }
         }
 
         do {
             try proc.run()
             task = proc
+            lastStart = Date()
             print("[murmur] backend started (pid \(proc.processIdentifier)) from \(backendDir)")
         } catch {
             print("[murmur] failed to start backend: \(error.localizedDescription)")

@@ -21,6 +21,7 @@ final class PillController: ObservableObject {
     private var stopTask: Task<Void, Never>?
     private var levelPoller: Task<Void, Never>?
     private var watchdog: Task<Void, Never>?
+    private var errorHideTask: Task<Void, Never>?
     private var targetApp: NSRunningApplication?
     // Clipboard snapshot taken at the moment recording starts — while the source
     // app is still frontmost and lazy providers can still materialise their data.
@@ -38,6 +39,7 @@ final class PillController: ObservableObject {
         stopTask?.cancel()
         watchdog?.cancel()
         levelPoller?.cancel()
+        errorHideTask?.cancel()
         backendIsRecording = false
         level = 0.0
         targetApp = NSWorkspace.shared.frontmostApplication
@@ -56,6 +58,7 @@ final class PillController: ObservableObject {
         clipboardContext = ctxEnabled ? pb.string(forType: .string) : nil
 
         state = .recording(since: Date())
+        playActivationSound()
         show()
         startTask = Task { [weak self] in
             guard let self else { return }
@@ -111,9 +114,14 @@ final class PillController: ObservableObject {
                 self.state = .done
                 self.targetApp?.activate(options: .activateIgnoringOtherApps)
                 try? await Task.sleep(nanoseconds: 200_000_000)
+                // try? swallows the sleep's cancellation — check explicitly.
+                // If a new recording started during these waits, it owns the
+                // clipboard now; pasting or restoring here would clobber it.
+                guard !Task.isCancelled else { return }
                 Paster.pasteCommandV()
                 // Give the target app 150ms to consume the paste, then restore.
                 try? await Task.sleep(nanoseconds: 150_000_000)
+                guard !Task.isCancelled else { return }
                 pb.clearContents()
                 if !clipboardSnapshot.isEmpty {
                     let types = clipboardSnapshot.map { $0.0 }
@@ -160,6 +168,15 @@ final class PillController: ObservableObject {
         hide()
     }
 
+    // Short system sound confirming recording started. NSSound plays async,
+    // so this never delays the start request. Volume kept low — the mic is
+    // about to open and a loud chime would leak into the recording.
+    private func playActivationSound() {
+        guard let sound = NSSound(named: "Pop") else { return }
+        sound.volume = 0.35
+        sound.play()
+    }
+
     private func startLevelPolling() {
         levelPoller = Task { [weak self] in
             // ~20Hz. The backend's RMS window is ~200ms, so polling faster
@@ -189,9 +206,15 @@ final class PillController: ObservableObject {
         print("[murmur] \(msg)")
         levelPoller?.cancel()
         state = .error(msg)
-        Task {
+        // Tracked and state-guarded: an untracked hide can fire after the user
+        // has already started a new recording, force-hiding the pill while the
+        // mic is live — and stopRecording's `.recording` guard then makes that
+        // recording unstoppable.
+        errorHideTask?.cancel()
+        errorHideTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 1_500_000_000)
-            hide()
+            guard let self, !Task.isCancelled else { return }
+            if case .error = self.state { self.hide() }
         }
     }
 
