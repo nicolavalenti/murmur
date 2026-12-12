@@ -10,7 +10,16 @@ DEFAULTS: dict[str, Any] = {
     "whisper_model": "mlx-community/whisper-large-v3-turbo",
     "openrouter_api_key": os.environ.get("OPENROUTER_API_KEY", ""),
     "groq_api_key": os.environ.get("GROQ_API_KEY", ""),
-    "polishing_model": "meta-llama/llama-4-scout-17b-16e-instruct",
+    # Groq retired llama-4-scout on 2026-07-17. Tested 2026-12-12 on the v3
+    # prompt (7 cases): qwen3.8-27b with reasoning off was best on the per-app
+    # register rules and fastest (~230ms median, ~775 tokens per polish).
+    # It is a Groq *preview* model and may be pulled at short notice, hence
+    # the fallback below. If polish fails with 404, check
+    # https://console.groq.com/docs/deprecations
+    "polishing_model": "qwen/qwen3.8-27b",
+    # Tried when the main model fails (retired, rate limited, down). A
+    # production model with its own daily token allowance. Groq only.
+    "polishing_fallback_model": "openai/gpt-oss-120b",
     "polishing_prompt": (
         "You are a transcript formatter, not an assistant. The user message "
         "contains a voice transcript wrapped in <transcript>...</transcript> tags. "

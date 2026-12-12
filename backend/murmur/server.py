@@ -9,6 +9,7 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
 from . import config as config_module
+from . import net
 from .audio import Recorder
 from .polish import polish, GROQ_URL
 from .streaming import StreamingConfig, StreamingTranscriber
@@ -28,6 +29,9 @@ _active_stop: asyncio.Task | None = None
 # with Groq backend + key configured). Lives from /start_recording through
 # /stop_recording's finalize.
 _streaming: StreamingTranscriber | None = None
+# Fire-and-forget connection warm-up started at /start_recording. Held so the
+# task isn't garbage collected mid-flight.
+_warm_task: asyncio.Task | None = None
 
 # Single-worker pool for mlx-whisper. mlx talks to Metal, which crashes hard
 # (SIGABRT in the GPU command encoder) if two threads issue compute commands
@@ -72,6 +76,9 @@ class TranscriptResponse(BaseModel):
     raw: str
     polished: str
     elapsed_ms: dict[str, int]
+    # Set when polish was attempted and failed, so the app can say the paste
+    # is raw text. A silent fallback hid a dead polish model for months.
+    polish_error: str | None = None
 
 
 class StopRequest(BaseModel):
@@ -112,11 +119,32 @@ def _extract_proper_nouns(context: str | None, max_items: int = 30) -> list[str]
     return out
 
 
+async def _polish_with_fallback(raw: str, *, url: str | None, **kwargs: Any) -> str:
+    """Polish with the main model; on any failure (retired model, rate limit,
+    provider down) retry once with the fallback model. Groq only: model IDs
+    differ across providers. CancelledError is a BaseException, so a cancel
+    still propagates instead of triggering the fallback."""
+    primary = _cfg.get("polishing_model") or None
+    fallback = _cfg.get("polishing_fallback_model") or None
+    extra = {"url": url} if url else {}
+    use_fallback = url == GROQ_URL and fallback and fallback != primary
+    try:
+        # Short leash on the main model when a fallback exists, so both
+        # attempts fit inside the app's 30s request timeout.
+        return await polish(raw, model=primary, timeout=8.0 if use_fallback else 15.0, **extra, **kwargs)
+    except Exception as e:
+        if not use_fallback:
+            raise
+        print(f"[murmur] polish with {primary} failed ({str(e)[:80]}), retrying with {fallback}")
+        return await polish(raw, model=fallback, timeout=12.0, **extra, **kwargs)
+
+
 class SettingsPatch(BaseModel):
     whisper_model: str | None = None
     openrouter_api_key: str | None = None
     groq_api_key: str | None = None
     polishing_model: str | None = None
+    polishing_fallback_model: str | None = None
     polishing_prompt: str | None = None
     auto_paste: bool | None = None
     hotkey: str | None = None
@@ -189,6 +217,17 @@ async def update_settings(patch: SettingsPatch) -> dict[str, Any]:
     return await get_settings()
 
 
+def _provider_host() -> str | None:
+    """The host this dictation's network calls will go to, if any."""
+    if _cfg.get("transcription_backend") == "groq" or (
+        _cfg.get("polishing_backend", "auto") in ("auto", "groq") and _cfg.get("groq_api_key")
+    ):
+        return "https://api.groq.com/"
+    if _cfg.get("openrouter_api_key") and _cfg.get("polishing_backend", "auto") in ("auto", "openrouter"):
+        return "https://openrouter.ai/"
+    return None
+
+
 def _streaming_eligible() -> bool:
     """Streaming requires Groq transcription with a key. Anything else falls
     back to batch silently — the setting is best-effort, not a hard switch."""
@@ -214,6 +253,12 @@ async def start_recording() -> dict[str, Any]:
         _recorder = None
     _recorder = Recorder(sample_rate=_cfg["sample_rate"], gain=_cfg.get("input_gain", 1.0))
     _recorder.start()
+    # Open the connection to the provider while the user is still talking,
+    # so transcribe and polish skip the TLS handshake after they stop.
+    global _warm_task
+    host = _provider_host()
+    if host:
+        _warm_task = asyncio.create_task(net.warm(host))
     if _streaming_eligible():
         stream_cfg = StreamingConfig(
             chunk_interval_s=float(_cfg.get("stream_chunk_interval_s", 2.0)),
@@ -401,15 +446,14 @@ async def stop_recording(body: StopRequest | None = None) -> TranscriptResponse:
                 polish_skipped = True
             else:
                 try:
-                    polished = await polish(
+                    polished = await _polish_with_fallback(
                         raw,
-                        model=_cfg.get("polishing_model") or None,
+                        url=polish_url,
                         api_key=polish_key,
                         prompt=_cfg["polishing_prompt"],
                         context_snippet=raw_context,
                         app_bundle_id=app_bundle_id,
                         app_name=app_name,
-                        **{"url": polish_url} if polish_url else {},
                     )
                 except Exception as e:
                     # A polish failure (provider down, rate limit, no network)
@@ -469,6 +513,7 @@ async def stop_recording(body: StopRequest | None = None) -> TranscriptResponse:
         elif stream_error is not None:
             transcribe_label += f" (stream-fallback: {stream_error[:40]})"
         log_line = (
+            f"{time.strftime('%Y-%m-%d %H:%M:%S')}  "
             f"vad: {elapsed['vad']}ms (kept {trim_ratio*100:.0f}%)  "
             f"{transcribe_label}  "
             f"{polish_label}  "
@@ -482,7 +527,10 @@ async def stop_recording(body: StopRequest | None = None) -> TranscriptResponse:
                 f.write(log_line)
         except Exception:
             pass
-        return TranscriptResponse(raw=raw, polished=polished, elapsed_ms=elapsed)
+        return TranscriptResponse(
+            raw=raw, polished=polished, elapsed_ms=elapsed,
+            polish_error=polish_error[:200] if polish_error else None,
+        )
     except asyncio.CancelledError:
         # Triggered by /cancel or by another /stop_recording / /start_recording
         # superseding this one. Bubble up so FastAPI closes the connection cleanly.

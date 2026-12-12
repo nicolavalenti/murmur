@@ -3,6 +3,8 @@ import wave
 
 import numpy as np
 
+from . import net
+
 _LOADED: dict[str, object] = {}
 
 GROQ_TRANSCRIPTION_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
@@ -31,8 +33,6 @@ async def transcribe_groq(
     vocabulary: list[str] | None = None,
     extra_vocabulary: list[str] | None = None,
 ) -> str:
-    import httpx  # already a dependency via polish.py
-
     if not api_key:
         raise RuntimeError("Groq API key not configured for transcription")
     if audio.size < 1600:
@@ -54,13 +54,13 @@ async def transcribe_groq(
     if prompt:
         form["prompt"] = prompt
 
-    async with httpx.AsyncClient(timeout=30.0) as client:
-        resp = await client.post(
-            GROQ_TRANSCRIPTION_URL,
-            headers={"Authorization": f"Bearer {api_key}"},
-            files={"file": ("audio.wav", wav_bytes, "audio/wav")},
-            data=form,
-        )
+    resp = await net.post(
+        GROQ_TRANSCRIPTION_URL,
+        headers={"Authorization": f"Bearer {api_key}"},
+        files={"file": ("audio.wav", wav_bytes, "audio/wav")},
+        data=form,
+        timeout=30.0,
+    )
     if not resp.is_success:
         raise RuntimeError(f"Groq transcription {resp.status_code}: {resp.text}")
     return (resp.json().get("text") or "").strip()

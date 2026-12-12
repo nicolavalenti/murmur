@@ -1,4 +1,4 @@
-import httpx
+from . import net
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
@@ -15,15 +15,16 @@ async def polish(
     app_bundle_id: str | None = None,
     app_name: str | None = None,
 ) -> str:
-    """Send transcript through an OpenRouter LLM for cleanup.
+    """Send transcript through an LLM (Groq or OpenRouter) for cleanup.
 
     Passing model=None (or empty string) bypasses polishing and returns the
     raw transcript — useful for short phrases where LLM latency isn't worth it.
     """
     if not model:
         return transcript
+    provider = "Groq" if url == GROQ_URL else "OpenRouter"
     if not api_key:
-        raise RuntimeError("OpenRouter API key not configured")
+        raise RuntimeError(f"{provider} API key not configured")
     if not transcript.strip():
         return transcript
 
@@ -78,20 +79,32 @@ async def polish(
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": f"<transcript>\n{transcript}\n</transcript>"},
         ],
+        # Reasoning models on Groq default to 1024 completion tokens, which
+        # would truncate a long dictation. Cleaned text is about as long as
+        # the input, so leave generous room.
+        "max_completion_tokens": 8192,
     }
+    # Reasoning models: formatting needs little thought, and every reasoning
+    # token is latency. https://console.groq.com/docs/reasoning
+    if provider == "Groq" and model.startswith("openai/gpt-oss"):
+        # gpt-oss can't switch reasoning off. include_reasoning=false keeps
+        # the thinking out of the response (reasoning_format is unsupported).
+        body["reasoning_effort"] = "low"
+        body["include_reasoning"] = False
+    elif provider == "Groq" and model.startswith("qwen/"):
+        # Qwen 3.8 on Groq supports turning reasoning off entirely.
+        body["reasoning_effort"] = "none"
     headers = {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
         "HTTP-Referer": "https://github.com/nickvalenti/murmur",
         "X-Title": "murmur",
     }
-    # AsyncClient lets the FastAPI event loop service other requests (like a
-    # fresh /start_recording) while we're waiting on the LLM. Also makes the
-    # call cancellable: if the asyncio.Task running this is cancelled, the
-    # in-flight HTTP request is aborted instead of running to completion.
-    async with httpx.AsyncClient(timeout=timeout) as client:
-        resp = await client.post(url, json=body, headers=headers)
-        if not resp.is_success:
-            raise RuntimeError(f"OpenRouter {resp.status_code}: {resp.text}")
-        data = resp.json()
+    # Shared client (net.py): reuses an open connection instead of paying a
+    # TLS handshake per call. Still async and cancellable: if the task running
+    # this is cancelled, the in-flight request is aborted.
+    resp = await net.post(url, json=body, headers=headers, timeout=timeout)
+    if not resp.is_success:
+        raise RuntimeError(f"{provider} {resp.status_code}: {resp.text[:300]}")
+    data = resp.json()
     return data["choices"][0]["message"]["content"].strip()

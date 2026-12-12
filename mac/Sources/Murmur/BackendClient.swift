@@ -4,6 +4,8 @@ struct TranscriptResponse: Decodable {
     let raw: String
     let polished: String
     let elapsed_ms: [String: Int]?
+    /// Set when polish failed and the raw transcript was pasted instead.
+    let polish_error: String?
 }
 
 struct BackendSettings: Decodable {

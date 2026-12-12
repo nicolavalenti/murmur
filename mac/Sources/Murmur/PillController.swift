@@ -130,6 +130,14 @@ final class PillController: ObservableObject {
                         pb.setData(data, forType: type)
                     }
                 }
+                guard !Task.isCancelled else { return }
+                if let polishError = result.polish_error {
+                    // The paste went through, but as raw text. Say so instead
+                    // of failing silently (DESIGN.md → Copy).
+                    print("[murmur] polish failed: \(polishError)")
+                    self.setError("Pasted without polish")
+                    return
+                }
                 try? await Task.sleep(nanoseconds: 450_000_000)
                 if !Task.isCancelled { self.hide() }
             } catch {
