@@ -1,11 +1,14 @@
 import asyncio
 import concurrent.futures
+import hmac
+import os
 import re
 import time
 from typing import Any
 
 import pyperclip
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from . import config as config_module
@@ -17,6 +20,23 @@ from .transcribe import transcribe, transcribe_groq
 from .vad import trim_silence
 
 app = FastAPI(title="murmur", version="0.1.0")
+
+# Shared secret from the Swift app (fresh every launch). Without it, any local
+# program, or a web page posting to 127.0.0.1, could start the microphone.
+# Unset only when running murmur-server by hand for development.
+_TOKEN = os.environ.get("MURMUR_TOKEN") or None
+if _TOKEN is None:
+    print("[murmur] WARNING: MURMUR_TOKEN not set, API is open to any local caller")
+
+
+@app.middleware("http")
+async def require_token(request: Request, call_next):
+    if _TOKEN is not None:
+        sent = request.headers.get("x-murmur-token", "")
+        # Constant-time compare, so the token can't be guessed byte by byte.
+        if not hmac.compare_digest(sent.encode(), _TOKEN.encode()):
+            return JSONResponse({"detail": "missing or wrong token"}, status_code=401)
+    return await call_next(request)
 
 # Process-level state. Single-user tool, so one recorder is fine.
 _recorder: Recorder | None = None

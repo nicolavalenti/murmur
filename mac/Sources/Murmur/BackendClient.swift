@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 struct TranscriptResponse: Decodable {
     let raw: String
@@ -15,6 +16,20 @@ struct BackendSettings: Decodable {
     let use_clipboard_context: Bool?
     let transcription_backend: String?
     let polishing_backend: String?
+}
+
+/// Shared secret between the app and the backend it launches. A fresh random
+/// value every launch, passed to the backend as MURMUR_TOKEN and sent back on
+/// every request, so no other program or web page can drive the backend
+/// (and with it, the microphone).
+enum BackendAuth {
+    static let header = "X-Murmur-Token"
+    static let token: String = {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        let status = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        precondition(status == errSecSuccess, "could not generate backend token")
+        return bytes.map { String(format: "%02x", $0) }.joined()
+    }()
 }
 
 /// Talks to the Python FastAPI backend running on localhost:8765.
@@ -50,7 +65,7 @@ actor BackendClient {
         appBundleID: String? = nil,
         appName: String? = nil
     ) async throws -> TranscriptResponse {
-        var req = URLRequest(url: base.appendingPathComponent("stop_recording"))
+        var req = request("stop_recording")
         req.httpMethod = "POST"
         req.timeoutInterval = 30.0  // backend crash shouldn't freeze the app for 60s
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -73,7 +88,7 @@ actor BackendClient {
     }
 
     func updateGain(_ gain: Double) async throws {
-        var req = URLRequest(url: base.appendingPathComponent("settings"))
+        var req = request("settings")
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONEncoder().encode(["input_gain": gain])
@@ -83,14 +98,14 @@ actor BackendClient {
     /// Asks the backend to abort an in-flight /stop_recording. Best-effort —
     /// if no stop is running, the backend returns {"cancelled": false}.
     func cancel() async {
-        var req = URLRequest(url: base.appendingPathComponent("cancel"))
+        var req = request("cancel")
         req.httpMethod = "POST"
         req.timeoutInterval = 2.0
         _ = try? await session.data(for: req)
     }
 
     func updateUseClipboardContext(_ enabled: Bool) async throws {
-        var req = URLRequest(url: base.appendingPathComponent("settings"))
+        var req = request("settings")
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONEncoder().encode(["use_clipboard_context": enabled])
@@ -98,7 +113,7 @@ actor BackendClient {
     }
 
     func updateTranscriptionBackend(_ value: String) async throws {
-        var req = URLRequest(url: base.appendingPathComponent("settings"))
+        var req = request("settings")
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONEncoder().encode(["transcription_backend": value])
@@ -106,7 +121,7 @@ actor BackendClient {
     }
 
     func updatePolishingBackend(_ value: String) async throws {
-        var req = URLRequest(url: base.appendingPathComponent("settings"))
+        var req = request("settings")
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONEncoder().encode(["polishing_backend": value])
@@ -114,7 +129,7 @@ actor BackendClient {
     }
 
     func getSettings() async throws -> BackendSettings {
-        var req = URLRequest(url: base.appendingPathComponent("settings"))
+        var req = request("settings")
         req.httpMethod = "GET"
         req.timeoutInterval = 3.0
         let (data, _) = try await session.data(for: req)
@@ -122,7 +137,7 @@ actor BackendClient {
     }
 
     func getLevel() async throws -> Double {
-        var req = URLRequest(url: base.appendingPathComponent("level"))
+        var req = request("level")
         req.httpMethod = "GET"
         req.timeoutInterval = 1.0  // short — we poll rapidly, don't want a backlog
         let (data, _) = try await session.data(for: req)
@@ -130,8 +145,15 @@ actor BackendClient {
         return try JSONDecoder().decode(LevelResponse.self, from: data).level
     }
 
-    private func post(path: String) async throws -> Data {
+    /// Every request goes through here so none can forget the token.
+    private func request(_ path: String) -> URLRequest {
         var req = URLRequest(url: base.appendingPathComponent(path))
+        req.setValue(BackendAuth.token, forHTTPHeaderField: BackendAuth.header)
+        return req
+    }
+
+    private func post(path: String) async throws -> Data {
+        var req = request(path)
         req.httpMethod = "POST"
         let (data, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {

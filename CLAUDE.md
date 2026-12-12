@@ -85,6 +85,7 @@ Config file lives at `~/.murmur/config.json`. Override backend dir with `MURMUR_
 ### Key constraints
 
 - **Accessibility permission** is tied to the app's code signature. Rebuilding with ad-hoc signing (`--sign -`) revokes it every time. Use the `Murmur Dev` self-signed cert in Keychain Access. The build script auto-detects it.
+- **Backend API is token-locked.** The Swift app makes a random token each launch (`BackendAuth` in `BackendClient.swift`), passes it as `MURMUR_TOKEN`, and sends it as `X-Murmur-Token` on every request; the backend returns 401 without it. `murmur-server` run by hand has no token and stays open (it prints a warning). So `curl localhost:8765/...` against the app's backend gets 401 by design.
 - **Clipboard must be set from Swift** (NSPasteboard), not from Python. pyperclip can't reach the macOS pasteboard when Python runs as a child process of a `.app`.
 - **`LSUIElement = true`** in Info.plist makes this a menu-bar-only app (no Dock icon). `applicationShouldHandleReopen` is the only way back in when the app is already running.
 - The Swift app is an SPM executable (`main.swift` with top-level code), not a `@main` struct — this allows setting `activationPolicy(.accessory)` before the run loop starts.

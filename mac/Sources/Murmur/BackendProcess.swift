@@ -42,6 +42,11 @@ final class BackendProcess {
             "cd \(shellEscape(backendDir)) && source .venv/bin/activate && exec murmur-server"
         ]
 
+        // The backend only accepts requests carrying this launch's token.
+        var env = ProcessInfo.processInfo.environment
+        env["MURMUR_TOKEN"] = BackendAuth.token
+        proc.environment = env
+
         // Inherit stdout/stderr so backend logs show up when launched from Terminal,
         // and land in Console.app when launched from Finder.
         proc.standardOutput = FileHandle.standardOutput
