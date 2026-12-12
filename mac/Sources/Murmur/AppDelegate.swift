@@ -6,6 +6,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var pillController: PillController!
     private var hotkeyManager: HotkeyManager!
     private var statusItem: NSStatusItem!
+    private var hotkeyHintItem: NSMenuItem?
+    /// Murmur Red, #FF4545 (DESIGN.md → Colour).
+    private static let murmurRed = NSColor(srgbRed: 1.0, green: 0.27, blue: 0.27, alpha: 1)
     private let backend = BackendProcess()
     private let settingsStore = SettingsStore()
     private lazy var settingsWindow = SettingsWindowController(store: settingsStore)
@@ -18,6 +21,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let doubleTapWindow: TimeInterval = 0.35
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // UI preview for design work: settings window only, no backend, hotkey
+        // or menu bar item, so it can run beside the installed app.
+        // MURMUR_PREVIEW_SETTINGS=1 [MURMUR_PREVIEW_PAGE=models] [MURMUR_PREVIEW_APPEARANCE=light|dark]
+        let env = ProcessInfo.processInfo.environment
+        if env["MURMUR_PREVIEW_SETTINGS"] == "1" {
+            switch env["MURMUR_PREVIEW_APPEARANCE"] {
+            case "light": NSApp.appearance = NSAppearance(named: .aqua)
+            case "dark":  NSApp.appearance = NSAppearance(named: .darkAqua)
+            default: break
+            }
+            settingsWindow.show()
+            return
+        }
+
         backend.start()
         settingsStore.refreshModel()
 
@@ -44,7 +61,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         .dropFirst()
         .debounce(for: .milliseconds(150), scheduler: DispatchQueue.main)
         .sink { [weak self] key, mods in
-            self?.hotkeyManager.reload(key: key, modifiers: mods)
+            guard let self else { return }
+            self.hotkeyManager.reload(key: key, modifiers: mods)
+            self.hotkeyHintItem?.title = self.hotkeyHint()
         }
         .store(in: &cancellables)
 
@@ -132,15 +151,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    // Menu layout and copy follow DESIGN.md → "Menu bar menu".
     private func setupMenuBar() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = statusItem.button {
-            let icon = NSImage(named: "murmur_menubar") ?? NSImage(systemSymbolName: "waveform", accessibilityDescription: "murmur")
+            let icon = NSImage(named: "murmur_menubar") ?? NSImage(systemSymbolName: "quote.closing", accessibilityDescription: "Murmur")
             icon?.isTemplate = true
             button.image = icon
+            button.toolTip = "Murmur"
         }
         let menu = NSMenu()
-        menu.addItem(withTitle: "murmur", action: nil, keyEquivalent: "")
+
+        let header = NSMenuItem(title: "Murmur", action: nil, keyEquivalent: "")
+        header.attributedTitle = NSAttributedString(
+            string: "Murmur",
+            attributes: [.font: NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)]
+        )
+        menu.addItem(header)
+
+        let hint = NSMenuItem(title: hotkeyHint(), action: nil, keyEquivalent: "")
+        menu.addItem(hint)
+        hotkeyHintItem = hint
         menu.addItem(.separator())
 
         let settingsItem = NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
@@ -149,16 +180,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         if !Paster.isTrusted {
             menu.addItem(.separator())
-            let item = NSMenuItem(title: "⚠️ Accessibility not granted", action: #selector(openAccessibilitySettings), keyEquivalent: "")
+            let item = NSMenuItem(title: "Grant Accessibility access…", action: #selector(openAccessibilitySettings), keyEquivalent: "")
+            let warning = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: "Warning")
+            item.image = warning?.withSymbolConfiguration(.init(paletteColors: [Self.murmurRed]))
             item.target = self
             menu.addItem(item)
         }
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(withTitle: "Quit Murmur", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let forceQuitItem = NSMenuItem(title: "Force Quit", action: #selector(forceQuit), keyEquivalent: "")
         forceQuitItem.target = self
         menu.addItem(forceQuitItem)
         statusItem.menu = menu
+    }
+
+    private func hotkeyHint() -> String {
+        let label = settingsStore.hotkeyLabel
+        return label.isEmpty ? "Set a hotkey in Settings" : "Hold \(label) to dictate"
     }
 
     @objc private func openSettings() {

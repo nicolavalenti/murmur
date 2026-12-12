@@ -14,7 +14,7 @@ From `mac/`:
 
 ```bash
 ./build-app.sh
-mv build/Murmur.app /Applications/
+mv build.noindex/Murmur.app /Applications/
 ```
 
 Then double-click **Murmur** in `/Applications` (or use Spotlight). The app:

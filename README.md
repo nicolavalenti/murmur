@@ -87,7 +87,7 @@ export OPENROUTER_API_KEY=sk-or-...
 ```bash
 cd mac
 ./build-app.sh
-cp -R build/Murmur.app /Applications/
+cp -R build.noindex/Murmur.app /Applications/
 open /Applications/Murmur.app
 ```
 
@@ -115,7 +115,7 @@ Murmur simulates ⌘V to paste transcribed text into your focused app. macOS req
 > 1. Open **Keychain Access** → menu bar → **Keychain Access → Certificate Assistant → Create a Certificate**
 > 2. Name: `Murmur Dev` · Identity Type: **Self Signed Root** · Certificate Type: **Code Signing**
 > 3. Leave "Let me override defaults" **off** → click **Create**
-> 4. Rebuild: `./build-app.sh && cp -R build/Murmur.app /Applications/`
+> 4. Rebuild: `./build-app.sh && cp -R build.noindex/Murmur.app /Applications/`
 > 5. Go to **System Settings → Privacy & Security → Accessibility**
 > 6. Remove any existing Murmur entry (− button), then relaunch Murmur and grant permission
 >

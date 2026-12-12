@@ -17,7 +17,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 APP_NAME="Murmur"
-BUILD_DIR="build"
+BUILD_DIR="build.noindex"  # .noindex: keeps Spotlight from listing a second Murmur
 APP_BUNDLE="$BUILD_DIR/$APP_NAME.app"
 
 echo "→ Building release binary..."
@@ -54,4 +54,4 @@ echo ""
 echo "Then double-click Murmur in /Applications (or Spotlight: 'Murmur')."
 echo "On first launch macOS will ask for Microphone + Accessibility permission."
 echo ""
-echo "The menu-bar icon (waveform) shows it's running. Hold ⌃⌥Space to dictate."
+echo "The menu-bar icon (two quote marks) shows it's running. Hold ⌃⌥Space to dictate."

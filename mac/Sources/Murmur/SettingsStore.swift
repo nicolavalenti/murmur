@@ -68,6 +68,21 @@ final class SettingsStore: ObservableObject {
         self.useClipboardContext = defaults.object(forKey: "context.useClipboard") as? Bool ?? true
     }
 
+    /// The hotkey as separate keys, e.g. ["⌃", "⌥", "Space"]. Empty when none is set.
+    var hotkeyParts: [String] {
+        var parts: [String] = []
+        if modifiers.contains(.function) { parts.append("fn") }
+        if modifiers.contains(.control)  { parts.append("⌃") }
+        if modifiers.contains(.option)   { parts.append("⌥") }
+        if modifiers.contains(.shift)    { parts.append("⇧") }
+        if modifiers.contains(.command)  { parts.append("⌘") }
+        if let hotkeyKey { parts.append(HotkeyKeyOption.from(key: hotkeyKey).rawValue) }
+        return parts
+    }
+
+    /// Human-readable hotkey, e.g. "⌃ ⌥ Space". Empty when none is set.
+    var hotkeyLabel: String { hotkeyParts.joined(separator: " ") }
+
     func refreshModel() {
         Task { [weak self] in
             guard let self else { return }

@@ -2,154 +2,462 @@ import SwiftUI
 import AppKit
 import HotKey
 
-struct SettingsView: View {
-    @ObservedObject var store: SettingsStore
+// Layout, colour and copy follow DESIGN.md → "Settings window".
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Welcome to Murmur")
-                    .font(.system(size: 22, weight: .semibold))
-                Text("Hold your hotkey to record, or double-tap to go hands-free. Text lands wherever your cursor is.")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-            }
+/// Motion tokens (DESIGN.md → Motion).
+enum Motion {
+    /// Entering and leaving: strong ease-out.
+    static let enter = Animation.timingCurve(0.23, 1, 0.32, 1, duration: 0.2)
+    /// Moving on screen: strong ease-in-out.
+    static let move = Animation.timingCurve(0.77, 0, 0.175, 1, duration: 0.25)
+    /// Hover fills.
+    static let hover = Animation.timingCurve(0.25, 0.1, 0.25, 1, duration: 0.15)
+}
 
-            Divider()
+enum SettingsPage: String, CaseIterable, Identifiable {
+    case general, models, about
+    var id: String { rawValue }
 
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Transcription")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
-                Picker("Transcription", selection: $store.transcriptionBackend) {
-                    Text("Local (on-device)").tag("local")
-                    Text("Groq API").tag("groq")
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                Text(store.transcriptionBackend == "groq"
-                     ? "Uses whisper-large-v3 via Groq. Requires a Groq API key. Same latency, higher accuracy than local turbo."
-                     : "Runs mlx-whisper on your Mac. No internet required.")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Polishing")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
-                Picker("Polishing", selection: $store.polishingBackend) {
-                    Text("Auto").tag("auto")
-                    Text("Groq").tag("groq")
-                    Text("OpenRouter").tag("openrouter")
-                    Text("Off").tag("off")
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                Text(store.polishingBackend == "off"
-                     ? "Polish disabled. Raw Whisper output is pasted as-is."
-                     : store.polishingBackend == "openrouter"
-                     ? "Uses \(store.polishingModel) via OpenRouter."
-                     : "Uses \(store.polishingModel) via Groq\(store.polishingBackend == "auto" ? " (auto-detected from API key)" : "").")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Hotkey")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
-                HotkeyRecorderView(store: store)
-                Text("Click the button, then press any key or key combination.")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-            }
-
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text("Input gain")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Text(String(format: "%.1f×", store.inputGain))
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                }
-                Slider(value: $store.inputGain, in: 1.0...5.0, step: 0.5)
-                Text("Boost microphone sensitivity. Useful if you're not close to your Mac.")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-            }
-
-            VStack(alignment: .leading, spacing: 6) {
-                Toggle(isOn: $store.useClipboardContext) {
-                    Text("Use clipboard as context")
-                        .font(.system(size: 12, weight: .medium))
-                }
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                Text("When on, the text on your clipboard at recording start is sent to the polishing model so it can correct misheard names. Turn off if your clipboard often holds sensitive text.")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Spacer(minLength: 0)
+    var title: String {
+        switch self {
+        case .general: return "General"
+        case .models:  return "Models"
+        case .about:   return "About"
         }
-        .padding(24)
-        .frame(width: 420, height: 560)
-        .onAppear { store.refreshModel() }
+    }
+
+    var symbol: String {
+        switch self {
+        case .general: return "keyboard"
+        case .models:  return "waveform"
+        case .about:   return "info.circle"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .general: return "How you start a dictation, and what Murmur listens with."
+        case .models:  return "Where your voice becomes text, and how that text gets cleaned up."
+        case .about:   return "Hold your hotkey to record. Text lands wherever your cursor is."
+        }
     }
 }
 
-/// Click to enter recording mode, press any key/combo, done.
-/// Supports bare keys (F5), combos (⌥Space), modifier-only (fn, ⌥), including the FN key.
+struct SettingsView: View {
+    @ObservedObject var store: SettingsStore
+    @State private var page: SettingsPage =
+        SettingsPage(rawValue: ProcessInfo.processInfo.environment["MURMUR_PREVIEW_PAGE"] ?? "") ?? .general
+
+    var body: some View {
+        HStack(spacing: 0) {
+            SettingsSidebar(store: store, page: $page)
+                .frame(width: 208)
+            Rectangle()
+                .fill(Color.primary.opacity(0.08))
+                .frame(width: 1)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 28) {
+                    pageHeader
+                    switch page {
+                    case .general: GeneralPage(store: store)
+                    case .models:  ModelsPage(store: store)
+                    case .about:   AboutPage()
+                    }
+                }
+                .padding(.horizontal, 40)
+                .padding(.top, 52)
+                .padding(.bottom, 40)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .id(page)
+                .transition(.opacity.animation(Motion.enter))
+            }
+            .background(Color(nsColor: .windowBackgroundColor))
+        }
+        .frame(minWidth: 760, maxWidth: .infinity, minHeight: 560, maxHeight: .infinity)
+        .ignoresSafeArea()
+        .onAppear { store.refreshModel() }
+    }
+
+    private var pageHeader: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(page.title)
+                .font(.system(size: 30, weight: .regular, design: .serif))
+            Text(page.subtitle)
+                .font(.system(size: 13))
+                .foregroundStyle(Brand.muted)
+        }
+    }
+}
+
+// MARK: - Sidebar
+
+private struct SettingsSidebar: View {
+    @ObservedObject var store: SettingsStore
+    @Binding var page: SettingsPage
+    @Namespace private var selection
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                QuotedMark(size: 30)
+                Text("Murmur")
+                    .font(.system(size: 15, weight: .semibold))
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 52)
+            .padding(.bottom, 22)
+
+            VStack(spacing: 2) {
+                ForEach(SettingsPage.allCases) { p in
+                    SidebarRow(page: p, isSelected: page == p,
+                               selection: reduceMotion ? nil : selection) {
+                        // Reduce Motion: the highlight fades instead of sliding.
+                        withAnimation(reduceMotion ? Motion.enter : Motion.move) { page = p }
+                    }
+                }
+            }
+            .padding(.horizontal, 10)
+
+            Spacer()
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(store.hotkeyParts.isEmpty ? "No hotkey set" : "Hold \(store.hotkeyLabel)")
+                    .font(.system(size: 12, weight: .medium))
+                Text("to dictate anywhere")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Brand.muted)
+            }
+            .padding(.horizontal, 18)
+            .padding(.bottom, 18)
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(SidebarMaterial())
+    }
+}
+
+private struct SidebarRow: View {
+    let page: SettingsPage
+    let isSelected: Bool
+    /// When set, the selected highlight slides between rows.
+    let selection: Namespace.ID?
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: page.symbol)
+                    .font(.system(size: 13, weight: .medium))
+                    .frame(width: 18)
+                Text(page.title)
+                    .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(isSelected ? Color.primary : Brand.muted)
+            .padding(.horizontal, 10)
+            .frame(height: 32)
+            .background {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.primary.opacity(isHovered && !isSelected ? 0.05 : 0))
+                        .animation(Motion.hover, value: isHovered)
+                    if isSelected {
+                        highlight
+                    }
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    @ViewBuilder private var highlight: some View {
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.10))
+        if let selection {
+            shape.matchedGeometryEffect(id: "selection", in: selection)
+        } else {
+            shape
+        }
+    }
+}
+
+// MARK: - Pages
+
+private struct GeneralPage: View {
+    @ObservedObject var store: SettingsStore
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 28) {
+            HotkeyPanel(store: store)
+
+            SettingsSection("Microphone") {
+                SettingsRow("Input gain",
+                            detail: "Boosts sensitivity, useful when you're not close to your Mac.") {
+                    HStack(spacing: 12) {
+                        Slider(value: $store.inputGain, in: 1.0...5.0, step: 0.5)
+                            .labelsHidden()
+                            .frame(width: 150)
+                            .tint(Brand.red)
+                            .accessibilityLabel("Input gain")
+                        Text(String(format: "%.1f×", store.inputGain))
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(Brand.muted)
+                            .frame(width: 36, alignment: .trailing)
+                    }
+                }
+            }
+
+            SettingsSection("Context") {
+                SettingsRow("Use clipboard as context",
+                            detail: "Sends your clipboard text to the polishing model when you start recording, so it can fix misheard names. Turn it off if your clipboard often holds sensitive text.") {
+                    Toggle("Use clipboard as context", isOn: $store.useClipboardContext)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .tint(Brand.red)
+                }
+            }
+        }
+    }
+}
+
+private struct ModelsPage: View {
+    @ObservedObject var store: SettingsStore
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 28) {
+            SettingsSection("Transcription") {
+                SettingsRow("Engine", detail: transcriptionDetail) {
+                    Picker("Engine", selection: $store.transcriptionBackend) {
+                        Text("Local (on-device)").tag("local")
+                        Text("Groq API").tag("groq")
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .fixedSize()
+                }
+            }
+
+            SettingsSection("Polishing") {
+                SettingsRow("Backend", detail: polishingDetail) {
+                    Picker("Backend", selection: $store.polishingBackend) {
+                        Text("Auto").tag("auto")
+                        Text("Groq").tag("groq")
+                        Text("OpenRouter").tag("openrouter")
+                        Text("Off").tag("off")
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .fixedSize()
+                }
+            }
+        }
+    }
+
+    private var transcriptionDetail: String {
+        store.transcriptionBackend == "groq"
+            ? "Uses whisper-large-v3 via Groq. Requires a Groq API key. Same latency, higher accuracy than local turbo."
+            : "Runs mlx-whisper on your Mac. No internet required."
+    }
+
+    private var polishingDetail: String {
+        // The store holds "—" until the backend reports a model.
+        let model = store.polishingModel == "—" ? "the configured model" : store.polishingModel
+        switch store.polishingBackend {
+        case "off":        return "Polish disabled. Raw Whisper output is pasted as is."
+        case "openrouter": return "Uses \(model) via OpenRouter."
+        case "auto":       return "Uses \(model) via Groq, picked automatically from your API key."
+        default:           return "Uses \(model) via Groq."
+        }
+    }
+}
+
+private struct AboutPage: View {
+    @State private var isTrusted = Paster.isTrusted
+    private let configURL = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent(".murmur/config.json")
+
+    private var version: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 28) {
+            HStack(spacing: 16) {
+                QuotedMark(size: 64)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Murmur")
+                        .font(.system(size: 17, weight: .semibold))
+                    Text("Version \(version)")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Brand.muted)
+                }
+            }
+
+            SettingsSection("Permissions") {
+                SettingsRow("Accessibility",
+                            detail: isTrusted
+                                ? "Granted. Murmur can paste into any app."
+                                : "Needed to paste text where your cursor is.") {
+                    if isTrusted {
+                        Label("Granted", systemImage: "checkmark.circle.fill")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Brand.muted)
+                    } else {
+                        Button("Grant access…") { Paster.requestPermission() }
+                    }
+                }
+            }
+
+            SettingsSection("Files") {
+                SettingsRow("Configuration", detail: "~/.murmur/config.json") {
+                    Button("Show in Finder") {
+                        NSWorkspace.shared.activateFileViewerSelecting([configURL])
+                    }
+                }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            isTrusted = Paster.isTrusted
+        }
+    }
+}
+
+// MARK: - Building blocks
+
+/// A titled group of rows in one rounded container.
+private struct SettingsSection<Content: View>: View {
+    let title: String
+    @ViewBuilder let content: Content
+
+    init(_ title: String, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+            VStack(spacing: 0) { content }
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(Color.primary.opacity(0.04))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.09), lineWidth: 1)
+                )
+        }
+    }
+}
+
+/// Label and explanation on the left, control on the right.
+private struct SettingsRow<Control: View>: View {
+    let title: String
+    let detail: String?
+    @ViewBuilder let control: Control
+
+    init(_ title: String, detail: String? = nil, @ViewBuilder control: () -> Control) {
+        self.title = title
+        self.detail = detail
+        self.control = control()
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 20) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: 13, weight: .medium))
+                if let detail {
+                    Text(detail)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Brand.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            control
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+    }
+}
+
+// MARK: - Hotkey
+
+/// The hotkey, shown as keycaps on an Ink panel. Click Change, press any key
+/// or combo, done. Supports bare keys (F5), combos (⌥Space) and modifier-only
+/// hotkeys (fn, ⌥), including the fn key.
 @MainActor
-struct HotkeyRecorderView: View {
+private struct HotkeyPanel: View {
     @ObservedObject var store: SettingsStore
     @State private var isRecording = false
     @State private var localMonitor: Any?
     @State private var globalMonitor: Any?
     @State private var pendingModifiers: NSEvent.ModifierFlags = []
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        Button(action: toggleRecording) {
-            HStack(spacing: 8) {
-                Image(systemName: isRecording ? "record.circle.fill" : "keyboard")
-                    .foregroundStyle(isRecording ? .red : .secondary)
-                Text(isRecording ? "Press any key…" : hotkeyLabel)
-                    .frame(minWidth: 120, alignment: .leading)
+        VStack(alignment: .leading, spacing: 18) {
+            HStack {
+                Text("Hotkey")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Brand.paper.opacity(0.72))
+                Spacer()
+                Button(action: toggleRecording) {
+                    Text(isRecording ? "Cancel" : "Change")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(isRecording ? Brand.paper : Brand.ink)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(isRecording ? Color.white.opacity(0.12) : Brand.paper))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+
+            Group {
                 if isRecording {
-                    Text("Esc to cancel")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.tertiary)
+                    HStack(spacing: 12) {
+                        PulsingDot()
+                        Text("Press any key or combination")
+                            .font(.system(size: 20, weight: .medium))
+                            .foregroundStyle(Brand.paper)
+                    }
+                    .frame(height: 44)
+                } else if store.hotkeyParts.isEmpty {
+                    Text("Not set")
+                        .font(.system(size: 20, weight: .medium))
+                        .foregroundStyle(Brand.paper.opacity(0.72))
+                        .frame(height: 44)
+                } else {
+                    HStack(spacing: 8) {
+                        ForEach(store.hotkeyParts, id: \.self) { Keycap(label: $0) }
+                    }
+                    // A new hotkey settles in instead of snapping.
+                    .id(store.hotkeyLabel)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96, anchor: .leading)))
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .background(isRecording ? Color.red.opacity(0.07) : Color.secondary.opacity(0.08))
-            .clipShape(RoundedRectangle(cornerRadius: 7))
-            .overlay(
-                RoundedRectangle(cornerRadius: 7)
-                    .stroke(isRecording ? Color.red.opacity(0.35) : Color.secondary.opacity(0.2), lineWidth: 1)
-            )
-        }
-        .buttonStyle(.plain)
-    }
+            .animation(Motion.enter, value: isRecording)
+            .animation(Motion.enter, value: store.hotkeyLabel)
 
-    private var hotkeyLabel: String {
-        var parts: [String] = []
-        if store.modifiers.contains(.function) { parts.append("fn") }
-        if store.modifiers.contains(.control)  { parts.append("⌃") }
-        if store.modifiers.contains(.option)   { parts.append("⌥") }
-        if store.modifiers.contains(.shift)    { parts.append("⇧") }
-        if store.modifiers.contains(.command)  { parts.append("⌘") }
-        if let key = store.hotkeyKey {
-            parts.append(HotkeyKeyOption.from(key: key).rawValue)
+            Text(isRecording
+                 ? "Esc to cancel. Release modifiers alone to use them as the hotkey."
+                 : "Hold to dictate. Double-tap to go hands-free.")
+                .font(.system(size: 12.5))
+                .foregroundStyle(Brand.paper.opacity(0.72))
         }
-        return parts.isEmpty ? "—" : parts.joined(separator: " ")
+        .padding(22)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Brand.ink))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
+        )
     }
 
     private func toggleRecording() {
@@ -183,7 +491,7 @@ struct HotkeyRecorderView: View {
         } else if event.type == .flagsChanged {
             let mods = event.modifierFlags.intersection([.control, .option, .shift, .command, .function])
             if !mods.isEmpty {
-                // Modifier pressed — remember it in case no key follows
+                // Modifier pressed: remember it in case no key follows
                 pendingModifiers = mods
             } else if !pendingModifiers.isEmpty {
                 // All modifiers released with no key pressed → modifier-only hotkey
@@ -200,5 +508,43 @@ struct HotkeyRecorderView: View {
         pendingModifiers = []
         if let m = localMonitor  { NSEvent.removeMonitor(m); localMonitor = nil }
         if let m = globalMonitor { NSEvent.removeMonitor(m); globalMonitor = nil }
+    }
+}
+
+/// Red dot that breathes while the panel waits for a key. Same rhythm as the
+/// recording pill. Reduce Motion: a steady dot.
+private struct PulsingDot: View {
+    @State private var dim = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Circle()
+            .fill(Brand.red)
+            .frame(width: 9, height: 9)
+            .opacity(dim ? 0.35 : 1)
+            .onAppear {
+                guard !reduceMotion else { return }
+                withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { dim = true }
+            }
+    }
+}
+
+private struct Keycap: View {
+    let label: String
+
+    var body: some View {
+        Text(label)
+            .font(.system(size: 18, weight: .medium, design: .monospaced))
+            .foregroundStyle(Brand.paper)
+            .padding(.horizontal, 14)
+            .frame(minWidth: 48, minHeight: 44)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color.white.opacity(0.08))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
+            )
     }
 }

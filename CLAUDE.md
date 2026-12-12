@@ -29,7 +29,7 @@ All commands run from `mac/`:
 ./build-app.sh
 
 # Install (quit the running app first)
-rm -rf /Applications/Murmur.app && cp -R build/Murmur.app /Applications/
+rm -rf /Applications/Murmur.app && cp -R build.noindex/Murmur.app /Applications/
 
 # Compile only (faster, no bundle)
 swift build -c release
@@ -66,7 +66,7 @@ release     → POST /stop_recording → VAD trim → transcribe (mlx-whisper)
 - `server.py` — FastAPI app. Single-user; all state is module-level (`_recorder`, `_cfg`). Endpoints: `/start_recording`, `/stop_recording`, `/level`, `/settings` (GET/POST), `/status`.
 - `audio.py` — `Recorder` class wrapping sounddevice; records float32 mono at 16kHz into a list of numpy arrays.
 - `transcribe.py` — thin wrapper around `mlx_whisper.transcribe`. Lazy-imports mlx_whisper so server startup is fast. Expects 16kHz audio.
-- `polish.py` — sends raw transcript to OpenRouter via httpx. Skipped if `model` is falsy.
+- `polish.py` — sends the raw transcript to Groq or OpenRouter via httpx, chosen by `polishing_backend` in config (`auto` prefers Groq when `groq_api_key` is set). Skipped if `model` is falsy.
 - `config.py` — loads/saves `~/.murmur/config.json`. Falls back to env vars.
 
 Config file lives at `~/.murmur/config.json`. Override backend dir with `MURMUR_BACKEND_DIR` env var (default: `~/Projects/murmur/backend`).
