@@ -71,6 +71,9 @@ Order, top to bottom:
 Murmur                         header, semibold, disabled
 Hold ⌃ ⌥ Space to dictate      hint, disabled, follows the live hotkey
 ──────────
+Paste last dictation           pastes into the app in front; disabled when history is empty
+Recent dictations ▸            last 10 as "App · first 50 characters…", click copies; Clear history at the bottom
+──────────
 Settings…                ⌘,
 ──────────
 ⚠ Grant Accessibility access…   only when missing, SF Symbol in Murmur Red
@@ -85,6 +88,7 @@ Rules:
 - An ellipsis (…) only when the item opens a window or asks for something.
 - Icons are SF Symbols, never emoji.
 - The hint changes the moment the hotkey changes in Settings.
+- History keeps the last 50 dictations as text only (no audio) in `~/.murmur/history.json`, owner-readable only. Every result is saved before it is pasted, so a paste that misses is never lost.
 
 ## Settings window
 

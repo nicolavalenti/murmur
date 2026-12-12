@@ -2,11 +2,13 @@ import AppKit
 import Combine
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var pillController: PillController!
     private var hotkeyManager: HotkeyManager!
     private var statusItem: NSStatusItem!
     private var hotkeyHintItem: NSMenuItem?
+    private var pasteLastItem: NSMenuItem?
+    private let recentMenu = NSMenu()
     /// Murmur Red, #FF4545 (DESIGN.md → Colour).
     private static let murmurRed = NSColor(srgbRed: 1.0, green: 0.27, blue: 0.27, alpha: 1)
     private let backend = BackendProcess()
@@ -174,6 +176,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hotkeyHintItem = hint
         menu.addItem(.separator())
 
+        // History (DESIGN.md → Menu bar menu). Contents refresh in menuNeedsUpdate.
+        let pasteLast = NSMenuItem(title: "Paste last dictation", action: #selector(pasteLastDictation), keyEquivalent: "")
+        pasteLast.target = self
+        menu.addItem(pasteLast)
+        pasteLastItem = pasteLast
+        let recent = NSMenuItem(title: "Recent dictations", action: nil, keyEquivalent: "")
+        recent.submenu = recentMenu
+        menu.addItem(recent)
+        menu.addItem(.separator())
+
         let settingsItem = NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
         settingsItem.target = self
         menu.addItem(settingsItem)
@@ -191,7 +203,68 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let forceQuitItem = NSMenuItem(title: "Force Quit", action: #selector(forceQuit), keyEquivalent: "")
         forceQuitItem.target = self
         menu.addItem(forceQuitItem)
+        menu.delegate = self
         statusItem.menu = menu
+    }
+
+    // MARK: - History menu
+
+    /// Rebuild the history items every time the menu opens, so they always
+    /// show the latest dictation.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard menu === statusItem.menu else { return }
+        let history = HistoryStore.shared
+        // No action = disabled (the menu auto-enables only items with one).
+        pasteLastItem?.action = history.last == nil ? nil : #selector(pasteLastDictation)
+        pasteLastItem?.toolTip = history.last.map { String($0.text.prefix(300)) }
+
+        recentMenu.removeAllItems()
+        if history.entries.isEmpty {
+            recentMenu.addItem(NSMenuItem(title: "No dictations yet", action: nil, keyEquivalent: ""))
+            return
+        }
+        recentMenu.addItem(NSMenuItem(title: "Click one to copy it", action: nil, keyEquivalent: ""))
+        for entry in history.entries.prefix(10) {
+            let item = NSMenuItem(title: recentTitle(entry), action: #selector(copyRecent(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = entry.text
+            item.toolTip = String(entry.text.prefix(300))
+            recentMenu.addItem(item)
+        }
+        recentMenu.addItem(.separator())
+        let clear = NSMenuItem(title: "Clear history", action: #selector(clearHistory), keyEquivalent: "")
+        clear.target = self
+        recentMenu.addItem(clear)
+    }
+
+    /// "Slack · yeah I think that's fine, let's ship it on…"
+    private func recentTitle(_ entry: HistoryStore.Entry) -> String {
+        let oneLine = entry.text
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespaces)
+        let short = oneLine.count > 50 ? String(oneLine.prefix(50)) + "…" : oneLine
+        return entry.app.map { "\($0) · \(short)" } ?? short
+    }
+
+    @objc private func pasteLastDictation() {
+        guard let last = HistoryStore.shared.last else { return }
+        guard Paster.isTrusted else {
+            // Can't paste without Accessibility: copy so the text isn't stuck.
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(last.text, forType: .string)
+            return
+        }
+        Task { await Paster.paste(last.text) }
+    }
+
+    @objc private func copyRecent(_ sender: NSMenuItem) {
+        guard let text = sender.representedObject as? String else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    @objc private func clearHistory() {
+        HistoryStore.shared.clear()
     }
 
     private func hotkeyHint() -> String {

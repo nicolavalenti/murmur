@@ -19,6 +19,29 @@ enum Paster {
         _ = AXIsProcessTrustedWithOptions(opts)
     }
 
+    /// Paste `text` into the frontmost app, then put the clipboard back the way
+    /// it was. Used by "Paste last dictation"; the recording flow has its own
+    /// version because it must snapshot the clipboard at recording start.
+    @MainActor
+    static func paste(_ text: String) async {
+        let pb = NSPasteboard.general
+        let snapshot: [(NSPasteboard.PasteboardType, Data)] = (pb.types ?? []).compactMap { type in
+            pb.data(forType: type).map { (type, $0) }
+        }
+        pb.clearContents()
+        pb.setString(text, forType: .string)
+        // Let the menu finish closing so focus is back on the target app.
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        pasteCommandV()
+        // Same 150ms the recording flow gives the target app to read the paste.
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        pb.clearContents()
+        if !snapshot.isEmpty {
+            pb.declareTypes(snapshot.map { $0.0 }, owner: nil)
+            for (type, data) in snapshot { pb.setData(data, forType: type) }
+        }
+    }
+
     static func pasteCommandV() {
         let src = CGEventSource(stateID: .combinedSessionState)
         let vKey: CGKeyCode = 0x09  // ANSI 'v'

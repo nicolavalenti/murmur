@@ -104,6 +104,9 @@ final class PillController: ObservableObject {
                 if let t = result.elapsed_ms {
                     print("[murmur] swift received — transcribe: \(t["transcribe"] ?? -1)ms  polish: \(t["polish"] ?? -1)ms  total: \(t["total"] ?? -1)ms")
                 }
+                // Save before pasting: if the paste lands nowhere, the text
+                // is still in Recent dictations / Paste last dictation.
+                HistoryStore.shared.add(result.polished, app: self.targetApp?.localizedName)
                 let pb = NSPasteboard.general
                 // Clipboard was already saved at startRecording() time, while
                 // the source app was still frontmost. Use that snapshot.
