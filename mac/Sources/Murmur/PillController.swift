@@ -6,7 +6,8 @@ enum PillState: Equatable {
     case recording(since: Date)
     case processing
     case done
-    case error(String)
+    /// `lost`: nothing was pasted, so the pill marks it with a red dot.
+    case error(String, lost: Bool)
 }
 
 @MainActor
@@ -69,7 +70,8 @@ final class PillController: ObservableObject {
                 self.startLevelPolling()
             } catch {
                 guard !Task.isCancelled else { return }
-                self.setError("start failed: \(error.localizedDescription)")
+                print("[murmur] start failed: \(error)")
+                self.setError(PillMessage.failure(error, starting: true), lost: true)
             }
         }
     }
@@ -81,7 +83,7 @@ final class PillController: ObservableObject {
         watchdog = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 35_000_000_000)
             guard let self, !Task.isCancelled else { return }
-            if case .processing = self.state { self.setError("timed out") }
+            if case .processing = self.state { self.setError("Took too long, try again", lost: true) }
         }
         let capturedStartTask = startTask
         stopTask = Task { [weak self] in
@@ -103,6 +105,13 @@ final class PillController: ObservableObject {
                 )
                 if let t = result.elapsed_ms {
                     print("[murmur] swift received — transcribe: \(t["transcribe"] ?? -1)ms  polish: \(t["polish"] ?? -1)ms  total: \(t["total"] ?? -1)ms")
+                }
+                // Nothing heard: say so, and leave the clipboard and history
+                // alone instead of pasting an empty string.
+                if result.polished.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    self.watchdog?.cancel()
+                    self.setError("Didn't catch that", lost: false)
+                    return
                 }
                 // Save before pasting: if the paste lands nowhere, the text
                 // is still in Recent dictations / Paste last dictation.
@@ -138,14 +147,15 @@ final class PillController: ObservableObject {
                     // The paste went through, but as raw text. Say so instead
                     // of failing silently (DESIGN.md → Copy).
                     print("[murmur] polish failed: \(polishError)")
-                    self.setError("Pasted without polish")
+                    self.setError("Pasted without polish", lost: false)
                     return
                 }
                 try? await Task.sleep(nanoseconds: 450_000_000)
                 if !Task.isCancelled { self.hide() }
             } catch {
                 self.watchdog?.cancel()
-                self.setError("stop failed: \(error.localizedDescription)")
+                print("[murmur] stop failed: \(error)")
+                self.setError(PillMessage.failure(error, starting: false), lost: true)
             }
         }
     }
@@ -213,17 +223,18 @@ final class PillController: ObservableObject {
         }
     }
 
-    private func setError(_ msg: String) {
-        print("[murmur] \(msg)")
+    private func setError(_ msg: String, lost: Bool) {
+        print("[murmur] pill: \(msg)")
         levelPoller?.cancel()
-        state = .error(msg)
+        state = .error(msg, lost: lost)
         // Tracked and state-guarded: an untracked hide can fire after the user
         // has already started a new recording, force-hiding the pill while the
         // mic is live — and stopRecording's `.recording` guard then makes that
         // recording unstoppable.
         errorHideTask?.cancel()
         errorHideTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            // Long enough to read a short sentence.
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
             guard let self, !Task.isCancelled else { return }
             if case .error = self.state { self.hide() }
         }

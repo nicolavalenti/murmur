@@ -98,11 +98,12 @@ Rules:
 A sidebar window, 760 x 600, full height sidebar under the traffic lights (transparent title bar).
 
 - **Sidebar** (208pt, native sidebar material): the mark at 30pt plus "Murmur" at the top, one row per page (SF Symbol + label, 32pt tall, 8pt corners), the live hotkey hint at the bottom. Selected row: semibold, primary text, primary at 10% fill. Hover: primary at 5% fill.
-- **Pages:** General (hotkey, language, microphone, context), Models (transcription, polishing), About (version, permissions, config file).
+- **Pages:** General (hotkey, language, microphone, startup, context), Dictionary (words), Models (transcription, polishing), About (version, permissions, config file).
 - **Page header:** New York 30pt title, one sentence in Muted under it.
 - **Hotkey panel:** the one Ink panel in the window. 18pt corners, keycaps in SF Mono 18pt on white at 8%, a Paper capsule "Change" button. While recording: pulsing red dot and "Press any key or combination".
 - **Sections:** semibold 13pt title above a container with 14pt corners, primary at 4% fill, primary at 9% border. Rows: title 13pt medium, explanation 11.5pt Muted on the left, control on the right.
 - **Language:** all seven languages always visible as buttons, four per row, equal width, 32pt tall, 8pt corners. Unselected: primary at 12% border, primary at 5% fill on hover. Selected: semibold, Ink fill with Paper text in light mode, Paper fill with Ink text in dark mode (the Change button's pair). No dropdown: switching language is frequent.
+- **Dictionary:** an add field (32pt, 8pt corners, primary at 3% fill, 12% border, 35% when focused) with an Add button in the inverted pair, Enter adds. Words are chips that wrap: 30pt tall, 8pt corners, primary at 5% fill (8% on hover), 12% border, Muted `xmark` that turns primary on hover. Typing an existing word in another case fixes its spelling instead of adding a duplicate.
 - **Controls** are native switches, sliders and buttons, tinted Murmur Red where they have a tint. Dropdowns are the one custom control (`SelectMenu`): current value in 13pt medium plus a Muted `chevron.up.chevron.down`, 30pt tall, 8pt corners, primary at 3% fill (7% on hover) and 12% border. They open a native menu with a checkmark on the current option. No system blue popup buttons.
 
 ## Motion
@@ -124,6 +125,23 @@ The floating indicator while recording. Lives in `PillView.swift`.
 - 124 x 26pt capsule, Ink fill, black shadow at 50%, radius 9, 4 down.
 - Pulsing dot, waveform and timer, all in Paper. The dot and timer turn Murmur Red at 9:30, 30 seconds before the 10 minute limit.
 - Appears with a spring (response 0.28, damping 0.6), scaling up from 0.4.
+
+### Messages
+
+When something goes wrong the pill shows a few plain words instead of an error, then hides after 2.5s. It widens to fit (up to 208pt) and the text is 10.5pt medium in Paper. A red dot leads the message when the dictation was lost (nothing pasted); no dot when the text still landed. Copy lives in `PillMessage.swift`.
+
+| Message | When | Dot |
+|---|---|---|
+| Mic unavailable | Recording could not start | red |
+| No internet | Groq or OpenRouter unreachable | red |
+| Check your API key | Provider rejected the key | red |
+| Rate limited, try later | Provider limit hit | red |
+| Took too long, try again | Backend timeout or the 35s watchdog | red |
+| Restarting, try again | Local backend down or restarting | red |
+| Quit and reopen Murmur | App and backend tokens disagree | red |
+| Something went wrong | Anything else (details in the log) | red |
+| Pasted without polish | Polish failed, raw transcript pasted | none |
+| Didn't catch that | Nothing heard; clipboard and history untouched | none |
 
 ## Copy
 

@@ -21,6 +21,16 @@ from .vad import trim_silence
 
 app = FastAPI(title="murmur", version="0.1.0")
 
+
+@app.exception_handler(Exception)
+async def _unhandled(request: Request, exc: Exception) -> JSONResponse:
+    """Unhandled errors (provider unreachable, bad key, mic failure) come back
+    with their type and message instead of a bare "Internal Server Error", so
+    the app can show plain words for them (PillMessage.swift). The API is
+    token-locked to the app, so the message only reaches Murmur itself."""
+    print(f"[murmur] unhandled {type(exc).__name__} on {request.url.path}: {exc}")
+    return JSONResponse({"detail": f"{type(exc).__name__}: {exc}"[:500]}, status_code=500)
+
 # Shared secret from the Swift app (fresh every launch). Without it, any local
 # program, or a web page posting to 127.0.0.1, could start the microphone.
 # Unset only when running murmur-server by hand for development.
@@ -183,6 +193,23 @@ class SettingsPatch(BaseModel):
     stream_max_concurrent: int | None = None
 
 
+_VOCAB_MAX_WORDS = 200
+_VOCAB_MAX_CHARS = 64
+
+
+def _clean_vocabulary(words: list[str]) -> list[str]:
+    """Trim, drop blanks and case-insensitive duplicates, cap sizes. The list
+    goes into Whisper's prompt, so keep it to short, distinct entries."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for w in words:
+        w = " ".join(str(w).split())[:_VOCAB_MAX_CHARS]
+        if w and w.lower() not in seen:
+            seen.add(w.lower())
+            out.append(w)
+    return out[:_VOCAB_MAX_WORDS]
+
+
 def _apply_substitutions(text: str, subs: dict[str, str] | None) -> str:
     """Whole-word, case-insensitive replacement. \\b boundaries mean 'slash' in
     'slashing' is left alone. Longest keys first so multi-word entries (e.g.
@@ -232,6 +259,8 @@ async def update_settings(patch: SettingsPatch) -> dict[str, Any]:
     for key_field in ("openrouter_api_key", "groq_api_key"):
         if updates.get(key_field) in ("sk-or-***", "gsk-***"):
             del updates[key_field]
+    if "vocabulary" in updates:
+        updates["vocabulary"] = _clean_vocabulary(updates["vocabulary"])
     # Language goes straight into Whisper and the polish prompt, so only
     # accept the codes the app offers.
     if "language" in updates and updates["language"] not in config_module.LANGUAGES:

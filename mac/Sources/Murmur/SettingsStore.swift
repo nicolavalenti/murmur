@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import HotKey
+import ServiceManagement
 
 /// User-visible settings. Hotkey is Swift-side only (UserDefaults).
 /// Polishing model is read from the backend's /settings endpoint.
@@ -53,6 +54,62 @@ final class SettingsStore: ObservableObject {
             Task { try? await backend.updateLanguage(language.rawValue) }
         }
     }
+    /// Dictionary: names and words Whisper is hinted to spell this way.
+    /// Lives in the backend config ("vocabulary").
+    @Published private(set) var vocabulary: [String] = [] {
+        didSet {
+            guard !suppressBackendSync, vocabulary != oldValue else { return }
+            let words = vocabulary
+            Task { try? await backend.updateVocabulary(words) }
+        }
+    }
+
+    /// Adds a word. Typing an existing word in a different case replaces its
+    /// spelling instead of adding a duplicate ("claude code" → "Claude Code").
+    func addWord(_ raw: String) {
+        let word = raw.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !word.isEmpty else { return }
+        if let i = vocabulary.firstIndex(where: { $0.lowercased() == word.lowercased() }) {
+            vocabulary[i] = word
+        } else {
+            vocabulary.append(word)
+        }
+    }
+
+    func removeWord(_ word: String) {
+        vocabulary.removeAll { $0 == word }
+    }
+
+    /// Open at login, via the system's login items (SMAppService). macOS owns
+    /// the real state: the user can also change it in System Settings, so it
+    /// is read back from there instead of stored here.
+    @Published var launchAtLogin: Bool = SMAppService.mainApp.status == .enabled {
+        didSet {
+            guard !applyingLoginStatus, launchAtLogin != oldValue else { return }
+            do {
+                if launchAtLogin {
+                    try SMAppService.mainApp.register()
+                } else {
+                    try SMAppService.mainApp.unregister()
+                }
+            } catch {
+                print("[murmur] login item change failed: \(error)")
+            }
+            refreshLoginItem()
+        }
+    }
+    /// Registered, but waiting for the user to allow it in System Settings.
+    @Published private(set) var loginItemNeedsApproval = false
+    private var applyingLoginStatus = false
+
+    func refreshLoginItem() {
+        let status = SMAppService.mainApp.status
+        applyingLoginStatus = true
+        launchAtLogin = status == .enabled || status == .requiresApproval
+        applyingLoginStatus = false
+        loginItemNeedsApproval = status == .requiresApproval
+    }
+
     private var suppressBackendSync = false
 
     private let backend = BackendClient()
@@ -74,6 +131,10 @@ final class SettingsStore: ObservableObject {
         }
         self.inputGain = defaults.object(forKey: "input.gain") as? Double ?? 1.0
         self.useClipboardContext = defaults.object(forKey: "context.useClipboard") as? Bool ?? true
+        // Design preview only: sample words, since no backend runs there.
+        if let sample = ProcessInfo.processInfo.environment["MURMUR_PREVIEW_VOCABULARY"] {
+            self.vocabulary = sample.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        }
     }
 
     /// The hotkey as separate keys, e.g. ["⌃", "⌥", "Space"]. Empty when none is set.
@@ -108,6 +169,7 @@ final class SettingsStore: ObservableObject {
                     if let ctx = s.use_clipboard_context { self.useClipboardContext = ctx }
                     if let tb = s.transcription_backend { self.transcriptionBackend = tb }
                     if let pb = s.polishing_backend { self.polishingBackend = pb }
+                    if let words = s.vocabulary { self.vocabulary = words }
                     if let code = s.language, let lang = DictationLanguage(rawValue: code) {
                         self.language = lang
                     }

@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import HotKey
+import ServiceManagement
 
 // Layout, colour and copy follow DESIGN.md → "Settings window".
 
@@ -15,12 +16,13 @@ enum Motion {
 }
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case general, models, about
+    case general, dictionary, models, about
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .general: return "General"
+        case .dictionary: return "Dictionary"
         case .models:  return "Models"
         case .about:   return "About"
         }
@@ -29,6 +31,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .general: return "keyboard"
+        case .dictionary: return "character.book.closed"
         case .models:  return "waveform"
         case .about:   return "info.circle"
         }
@@ -37,6 +40,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     var subtitle: String {
         switch self {
         case .general: return "How you start a dictation, and what Murmur listens with."
+        case .dictionary: return "Names and words Murmur should spell your way."
         case .models:  return "Where your voice becomes text, and how that text gets cleaned up."
         case .about:   return "Hold your hotkey to record. Text lands wherever your cursor is."
         }
@@ -60,6 +64,7 @@ struct SettingsView: View {
                     pageHeader
                     switch page {
                     case .general: GeneralPage(store: store)
+                    case .dictionary: DictionaryPage(store: store)
                     case .models:  ModelsPage(store: store)
                     case .about:   AboutPage()
                     }
@@ -75,7 +80,14 @@ struct SettingsView: View {
         }
         .frame(minWidth: 760, maxWidth: .infinity, minHeight: 560, maxHeight: .infinity)
         .ignoresSafeArea()
-        .onAppear { store.refreshModel() }
+        .onAppear {
+            store.refreshModel()
+            store.refreshLoginItem()
+        }
+        // Login Items can change in System Settings while this window is open.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            store.refreshLoginItem()
+        }
     }
 
     private var pageHeader: some View {
@@ -227,6 +239,22 @@ private struct GeneralPage: View {
                 }
             }
 
+            SettingsSection("Startup") {
+                SettingsRow("Open at login",
+                            detail: store.loginItemNeedsApproval
+                                ? "Waiting for your OK in System Settings, under Login Items."
+                                : "Murmur starts in the menu bar when you log in.") {
+                    if store.loginItemNeedsApproval {
+                        Button("Open Login Items…") { SMAppService.openSystemSettingsLoginItems() }
+                    } else {
+                        Toggle("Open at login", isOn: $store.launchAtLogin)
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .tint(Brand.red)
+                    }
+                }
+            }
+
             SettingsSection("Context") {
                 SettingsRow("Use clipboard as context",
                             detail: "Sends your clipboard text to the polishing model when you start recording, so it can fix misheard names. Turn it off if your clipboard often holds sensitive text.") {
@@ -333,6 +361,186 @@ private struct AboutPage: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             isTrusted = Paster.isTrusted
         }
+    }
+}
+
+// MARK: - Dictionary
+
+private struct DictionaryPage: View {
+    @ObservedObject var store: SettingsStore
+    @State private var draft = ""
+    @FocusState private var fieldFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var canAdd: Bool { !draft.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    var body: some View {
+        SettingsSection("Words") {
+            VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Spell these my way")
+                        .font(.system(size: 13, weight: .medium))
+                    Text("Names, brands and jargon Murmur gets wrong. They are hints to the transcriber, so add the words it actually misses.")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Brand.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                HStack(spacing: 8) {
+                    TextField("Add a name or word", text: $draft)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 13))
+                        .focused($fieldFocused)
+                        .onSubmit(add)
+                        .padding(.horizontal, 12)
+                        .frame(height: 32)
+                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color.primary.opacity(0.03)))
+                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(fieldFocused ? 0.35 : 0.12), lineWidth: 1))
+                        .animation(Motion.hover, value: fieldFocused)
+                    InvertedButton("Add", action: add)
+                        .disabled(!canAdd)
+                        .opacity(canAdd ? 1 : 0.4)
+                        .animation(Motion.hover, value: canAdd)
+                }
+
+                if store.vocabulary.isEmpty {
+                    Text("No words yet. Try your company name, or a colleague's.")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Brand.muted)
+                        .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                } else {
+                    FlowLayout(spacing: 8) {
+                        ForEach(store.vocabulary, id: \.self) { word in
+                            WordChip(word: word) {
+                                withAnimation(Motion.enter) { store.removeWord(word) }
+                            }
+                            .transition(reduceMotion
+                                        ? .opacity
+                                        : .opacity.combined(with: .scale(scale: 0.96)))
+                        }
+                    }
+                    Text(store.vocabulary.count == 1 ? "1 word" : "\(store.vocabulary.count) words")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Brand.muted)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func add() {
+        guard canAdd else { return }
+        withAnimation(Motion.enter) { store.addWord(draft) }
+        draft = ""
+        fieldFocused = true
+    }
+}
+
+/// One dictionary word with a remove button.
+private struct WordChip: View {
+    let word: String
+    let onRemove: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(word)
+                .font(.system(size: 13))
+                .lineLimit(1)
+            Button(action: onRemove) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(isHovered ? Color.primary : Brand.muted)
+                    .frame(width: 16, height: 16)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Remove \(word)")
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 7)
+        .frame(height: 30)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .fill(Color.primary.opacity(isHovered ? 0.08 : 0.05)))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1))
+        .animation(Motion.hover, value: isHovered)
+        .onHover { isHovered = $0 }
+    }
+}
+
+/// The window's primary button: the inverted pair the hotkey panel's Change
+/// button and the selected language use. Ink on Paper text in light mode,
+/// Paper with Ink text in dark mode.
+private struct InvertedButton: View {
+    let title: String
+    let action: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
+
+    init(_ title: String, action: @escaping () -> Void) {
+        self.title = title
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(colorScheme == .dark ? Brand.ink : Brand.paper)
+                .padding(.horizontal, 16)
+                .frame(height: 32)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(colorScheme == .dark ? Brand.paper : Brand.ink))
+                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Lays children out left to right, wrapping to a new line when the row is full.
+private struct FlowLayout: Layout {
+    var spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = arrange(width: proposal.width ?? .infinity, subviews: subviews)
+        let height = rows.last.map { $0.y + $0.height } ?? 0
+        let width = rows.map(\.width).max() ?? 0
+        return CGSize(width: proposal.width ?? width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for row in arrange(width: bounds.width, subviews: subviews) {
+            var x = bounds.minX
+            for i in row.indices {
+                let size = subviews[i].sizeThatFits(.unspecified)
+                subviews[i].place(at: CGPoint(x: x, y: bounds.minY + row.y), proposal: ProposedViewSize(size))
+                x += size.width + spacing
+            }
+        }
+    }
+
+    private struct Row { var indices: [Int] = []; var y: CGFloat = 0; var width: CGFloat = 0; var height: CGFloat = 0 }
+
+    private func arrange(width maxWidth: CGFloat, subviews: Subviews) -> [Row] {
+        var rows: [Row] = []
+        var current = Row()
+        for (i, view) in subviews.enumerated() {
+            let size = view.sizeThatFits(.unspecified)
+            let needed = current.indices.isEmpty ? size.width : current.width + spacing + size.width
+            if needed > maxWidth, !current.indices.isEmpty {
+                rows.append(current)
+                current = Row(y: current.y + current.height + spacing)
+            }
+            current.width = current.indices.isEmpty ? size.width : current.width + spacing + size.width
+            current.height = max(current.height, size.height)
+            current.indices.append(i)
+        }
+        if !current.indices.isEmpty { rows.append(current) }
+        return rows
     }
 }
 

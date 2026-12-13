@@ -17,6 +17,7 @@ struct BackendSettings: Decodable {
     let transcription_backend: String?
     let polishing_backend: String?
     let language: String?
+    let vocabulary: [String]?
 }
 
 /// Shared secret between the app and the backend it launches. A fresh random
@@ -134,6 +135,14 @@ actor BackendClient {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONEncoder().encode(["language": code])
+        _ = try await session.data(for: req)
+    }
+
+    func updateVocabulary(_ words: [String]) async throws {
+        var req = request("settings")
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONEncoder().encode(["vocabulary": words])
         _ = try await session.data(for: req)
     }
 

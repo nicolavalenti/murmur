@@ -15,9 +15,14 @@ def _build_initial_prompt(
     vocabulary: list[str] | None,
     extra_vocabulary: list[str] | None,
 ) -> str | None:
+    # Clipboard names first, the user's dictionary last: Whisper keeps only the
+    # last ~223 prompt tokens (mlx_whisper drops from the front), so a long
+    # clipboard must never push out words the user added on purpose.
+    # On a clash the user's spelling wins.
+    own = {w.lower() for w in (vocabulary or [])}
     merged: list[str] = []
     seen: set[str] = set()
-    for word in (vocabulary or []) + (extra_vocabulary or []):
+    for word in [w for w in (extra_vocabulary or []) if w.lower() not in own] + (vocabulary or []):
         key = word.lower()
         if key not in seen:
             seen.add(key)
