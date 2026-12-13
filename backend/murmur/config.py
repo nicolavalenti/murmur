@@ -6,6 +6,19 @@ from typing import Any
 CONFIG_DIR = Path.home() / ".murmur"
 CONFIG_PATH = CONFIG_DIR / "config.json"
 
+# Dictation languages offered in the app, as Whisper language codes. English
+# first (the default), the rest alphabetical. The Swift app keeps the same list
+# in DictationLanguage (SettingsStore.swift); change both together.
+LANGUAGES: dict[str, str] = {
+    "en": "English",
+    "fr": "French",
+    "de": "German",
+    "hu": "Hungarian",
+    "it": "Italian",
+    "es": "Spanish",
+    "sv": "Swedish",
+}
+
 DEFAULTS: dict[str, Any] = {
     "whisper_model": "mlx-community/whisper-large-v3-turbo",
     "openrouter_api_key": os.environ.get("OPENROUTER_API_KEY", ""),

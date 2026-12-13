@@ -232,6 +232,14 @@ async def update_settings(patch: SettingsPatch) -> dict[str, Any]:
     for key_field in ("openrouter_api_key", "groq_api_key"):
         if updates.get(key_field) in ("sk-or-***", "gsk-***"):
             del updates[key_field]
+    # Language goes straight into Whisper and the polish prompt, so only
+    # accept the codes the app offers.
+    if "language" in updates and updates["language"] not in config_module.LANGUAGES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"unsupported language {updates['language']!r}; "
+            f"expected one of {sorted(config_module.LANGUAGES)}",
+        )
     _cfg = {**_cfg, **updates}
     config_module.save(_cfg)
     return await get_settings()
@@ -474,6 +482,7 @@ async def stop_recording(body: StopRequest | None = None) -> TranscriptResponse:
                         context_snippet=raw_context,
                         app_bundle_id=app_bundle_id,
                         app_name=app_name,
+                        language=config_module.LANGUAGES.get(_cfg.get("language", "en")),
                     )
                 except Exception as e:
                     # A polish failure (provider down, rate limit, no network)

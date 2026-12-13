@@ -193,6 +193,23 @@ private struct GeneralPage: View {
         VStack(alignment: .leading, spacing: 28) {
             HotkeyPanel(store: store)
 
+            SettingsSection("Language") {
+                VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Dictation language")
+                            .font(.system(size: 13, weight: .medium))
+                        Text("The language you speak. Switch it from the menu bar too. Murmur never translates.")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Brand.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    LanguageGrid(selection: $store.language)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
             SettingsSection("Microphone") {
                 SettingsRow("Input gain",
                             detail: "Boosts sensitivity, useful when you're not close to your Mac.") {
@@ -230,27 +247,21 @@ private struct ModelsPage: View {
         VStack(alignment: .leading, spacing: 28) {
             SettingsSection("Transcription") {
                 SettingsRow("Engine", detail: transcriptionDetail) {
-                    Picker("Engine", selection: $store.transcriptionBackend) {
-                        Text("Local (on-device)").tag("local")
-                        Text("Groq API").tag("groq")
-                    }
-                    .pickerStyle(.menu)
-                    .labelsHidden()
-                    .fixedSize()
+                    SelectMenu("Engine", selection: $store.transcriptionBackend, options: [
+                        ("local", "Local (on-device)"),
+                        ("groq", "Groq API"),
+                    ])
                 }
             }
 
             SettingsSection("Polishing") {
                 SettingsRow("Backend", detail: polishingDetail) {
-                    Picker("Backend", selection: $store.polishingBackend) {
-                        Text("Auto").tag("auto")
-                        Text("Groq").tag("groq")
-                        Text("OpenRouter").tag("openrouter")
-                        Text("Off").tag("off")
-                    }
-                    .pickerStyle(.menu)
-                    .labelsHidden()
-                    .fixedSize()
+                    SelectMenu("Backend", selection: $store.polishingBackend, options: [
+                        ("auto", "Auto"),
+                        ("groq", "Groq"),
+                        ("openrouter", "OpenRouter"),
+                        ("off", "Off"),
+                    ])
                 }
             }
         }
@@ -322,6 +333,130 @@ private struct AboutPage: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             isTrusted = Paster.isTrusted
         }
+    }
+}
+
+// MARK: - Language
+
+/// Every language visible at once, four to a row. English first, the rest
+/// alphabetical (DictationLanguage order).
+private struct LanguageGrid: View {
+    @Binding var selection: DictationLanguage
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 4)
+
+    var body: some View {
+        LazyVGrid(columns: columns, alignment: .leading, spacing: 8) {
+            ForEach(DictationLanguage.allCases) { lang in
+                LanguageButton(language: lang, isSelected: selection == lang) {
+                    withAnimation(Motion.enter) { selection = lang }
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Dictation language")
+    }
+}
+
+/// Selected: the inverted pair the hotkey panel's Change button uses, Ink with
+/// Paper text in light mode and Paper with Ink text in dark mode. Unselected:
+/// outlined, with the sidebar's hover fill.
+private struct LanguageButton: View {
+    let language: DictationLanguage
+    let isSelected: Bool
+    let action: () -> Void
+    @State private var isHovered = false
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var selectedFill: Color { colorScheme == .dark ? Brand.paper : Brand.ink }
+    private var selectedText: Color { colorScheme == .dark ? Brand.ink : Brand.paper }
+
+    var body: some View {
+        Button(action: action) {
+            Text(language.name)
+                .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
+                .foregroundStyle(isSelected ? selectedText : Color.primary)
+                .frame(maxWidth: .infinity)
+                .frame(height: 32)
+                .background {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(isSelected
+                              ? selectedFill
+                              : Color.primary.opacity(isHovered ? 0.05 : 0))
+                }
+                .overlay {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(isSelected ? 0 : 0.12), lineWidth: 1)
+                }
+                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .animation(Motion.hover, value: isHovered)
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+// MARK: - Select menu
+
+/// A dropdown drawn in the window's own language instead of the system's blue
+/// popup button: the language buttons' outline and hover fill, the current
+/// value, and a muted chevron. Opens a native menu with a checkmark on the
+/// current option.
+private struct SelectMenu: View {
+    let title: String
+    @Binding var selection: String
+    let options: [(value: String, label: String)]
+    @State private var isHovered = false
+
+    init(_ title: String, selection: Binding<String>, options: [(value: String, label: String)]) {
+        self.title = title
+        self._selection = selection
+        self.options = options
+    }
+
+    private var currentLabel: String {
+        options.first { $0.value == selection }?.label ?? selection
+    }
+
+    var body: some View {
+        Menu {
+            Picker(title, selection: $selection) {
+                ForEach(options, id: \.value) { option in
+                    Text(option.label).tag(option.value)
+                }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            HStack(spacing: 10) {
+                Text(currentLabel)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Color.primary)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Brand.muted)
+            }
+            .padding(.leading, 12)
+            .padding(.trailing, 10)
+            .frame(height: 30)
+            .background {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color.primary.opacity(isHovered ? 0.07 : 0.03))
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .animation(Motion.hover, value: isHovered)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .onHover { isHovered = $0 }
+        .accessibilityLabel(title)
+        .accessibilityValue(currentLabel)
     }
 }
 

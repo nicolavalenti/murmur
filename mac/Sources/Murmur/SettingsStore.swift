@@ -45,6 +45,14 @@ final class SettingsStore: ObservableObject {
             Task { try? await backend.updateUseClipboardContext(useClipboardContext) }
         }
     }
+    /// Whisper language code for dictation. Lives in the backend config; the
+    /// menu bar and the settings window both read and write it here.
+    @Published var language: DictationLanguage = .english {
+        didSet {
+            guard !suppressBackendSync, language != oldValue else { return }
+            Task { try? await backend.updateLanguage(language.rawValue) }
+        }
+    }
     private var suppressBackendSync = false
 
     private let backend = BackendClient()
@@ -100,6 +108,9 @@ final class SettingsStore: ObservableObject {
                     if let ctx = s.use_clipboard_context { self.useClipboardContext = ctx }
                     if let tb = s.transcription_backend { self.transcriptionBackend = tb }
                     if let pb = s.polishing_backend { self.polishingBackend = pb }
+                    if let code = s.language, let lang = DictationLanguage(rawValue: code) {
+                        self.language = lang
+                    }
                     return
                 } catch {
                     if i == delays.count - 1 {
@@ -109,6 +120,33 @@ final class SettingsStore: ObservableObject {
                     }
                 }
             }
+        }
+    }
+}
+
+/// Languages offered for dictation, as Whisper language codes. English first
+/// (the default), the rest alphabetical. The backend keeps the same list in
+/// config.LANGUAGES and rejects anything else; change both together.
+enum DictationLanguage: String, CaseIterable, Identifiable {
+    case english = "en"
+    case french = "fr"
+    case german = "de"
+    case hungarian = "hu"
+    case italian = "it"
+    case spanish = "es"
+    case swedish = "sv"
+
+    var id: String { rawValue }
+
+    var name: String {
+        switch self {
+        case .english:   return "English"
+        case .french:    return "French"
+        case .german:    return "German"
+        case .hungarian: return "Hungarian"
+        case .italian:   return "Italian"
+        case .spanish:   return "Spanish"
+        case .swedish:   return "Swedish"
         }
     }
 }

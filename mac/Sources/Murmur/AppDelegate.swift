@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var hotkeyHintItem: NSMenuItem?
     private var pasteLastItem: NSMenuItem?
     private let recentMenu = NSMenu()
+    private let languageMenu = NSMenu()
     /// Murmur Red, #FF4545 (DESIGN.md → Colour).
     private static let murmurRed = NSColor(srgbRed: 1.0, green: 0.27, blue: 0.27, alpha: 1)
     private let backend = BackendProcess()
@@ -186,6 +187,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(recent)
         menu.addItem(.separator())
 
+        // Checkmark on the current language refreshes in menuNeedsUpdate.
+        let language = NSMenuItem(title: "Language", action: nil, keyEquivalent: "")
+        language.submenu = languageMenu
+        menu.addItem(language)
+        languageMenu.items = DictationLanguage.allCases.map { lang in
+            let item = NSMenuItem(title: lang.name, action: #selector(selectLanguage(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = lang.rawValue
+            return item
+        }
+        menu.addItem(.separator())
+
         let settingsItem = NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
         settingsItem.target = self
         menu.addItem(settingsItem)
@@ -213,6 +226,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// show the latest dictation.
     func menuNeedsUpdate(_ menu: NSMenu) {
         guard menu === statusItem.menu else { return }
+        hotkeyHintItem?.title = hotkeyHint()
+        for item in languageMenu.items {
+            item.state = (item.representedObject as? String) == settingsStore.language.rawValue ? .on : .off
+        }
         let history = HistoryStore.shared
         // No action = disabled (the menu auto-enables only items with one).
         pasteLastItem?.action = history.last == nil ? nil : #selector(pasteLastDictation)
@@ -235,6 +252,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let clear = NSMenuItem(title: "Clear history", action: #selector(clearHistory), keyEquivalent: "")
         clear.target = self
         recentMenu.addItem(clear)
+    }
+
+    @objc private func selectLanguage(_ sender: NSMenuItem) {
+        guard let code = sender.representedObject as? String,
+              let lang = DictationLanguage(rawValue: code) else { return }
+        settingsStore.language = lang
     }
 
     /// "Slack · yeah I think that's fine, let's ship it on…"
@@ -269,7 +292,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func hotkeyHint() -> String {
         let label = settingsStore.hotkeyLabel
-        return label.isEmpty ? "Set a hotkey in Settings" : "Hold \(label) to dictate"
+        guard !label.isEmpty else { return "Set a hotkey in Settings" }
+        // Name the language only when it isn't the default, so a non-English
+        // setting is never a surprise.
+        let lang = settingsStore.language
+        return lang == .english ? "Hold \(label) to dictate" : "Hold \(label) to dictate in \(lang.name)"
     }
 
     @objc private func openSettings() {

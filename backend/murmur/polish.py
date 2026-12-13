@@ -14,6 +14,7 @@ async def polish(
     context_snippet: str | None = None,
     app_bundle_id: str | None = None,
     app_name: str | None = None,
+    language: str | None = None,
 ) -> str:
     """Send transcript through an LLM (Groq or OpenRouter) for cleanup.
 
@@ -58,6 +59,17 @@ async def polish(
             "AI chat apps (Claude, ChatGPT, Cursor chat): treat as casual prompt, "
             "no terminal period on single-sentence inputs.\n"
             "Do not add greetings, sign-offs, or commentary that the user did not say."
+        )
+    if language and language.lower() != "english":
+        # The base prompt and its examples are English. Without this, models
+        # tend to "fix" a non-English transcript into English. English
+        # dictations get no extra line, so their output stays as it was.
+        system_prompt = (
+            system_prompt
+            + f"\n\nThe transcript is in {language}. Apply every rule above "
+            f"in {language}: keep the output in {language}, use {language} "
+            "punctuation and capitalization conventions, and remove "
+            f"{language} filler words. Never translate."
         )
     if context_snippet and context_snippet.strip():
         # Context is wrapped in tags so the model treats it as reference material,

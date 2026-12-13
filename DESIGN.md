@@ -69,10 +69,12 @@ Order, top to bottom:
 
 ```
 Murmur                         header, semibold, disabled
-Hold ⌃ ⌥ Space to dictate      hint, disabled, follows the live hotkey
+Hold ⌃ ⌥ Space to dictate      hint, disabled, follows the live hotkey; adds "in Italian" when not English
 ──────────
 Paste last dictation           pastes into the app in front; disabled when history is empty
 Recent dictations ▸            last 10 as "App · first 50 characters…", click copies; Clear history at the bottom
+──────────
+Language ▸                     English, then French, German, Hungarian, Italian, Spanish, Swedish; checkmark on the current one
 ──────────
 Settings…                ⌘,
 ──────────
@@ -88,6 +90,7 @@ Rules:
 - An ellipsis (…) only when the item opens a window or asks for something.
 - Icons are SF Symbols, never emoji.
 - The hint changes the moment the hotkey changes in Settings.
+- Language is the same setting as Settings → General → Language. English is the default and sits first; the rest are alphabetical. Murmur transcribes and polishes in the chosen language and never translates.
 - History keeps the last 50 dictations as text only (no audio) in `~/.murmur/history.json`, owner-readable only. Every result is saved before it is pasted, so a paste that misses is never lost.
 
 ## Settings window
@@ -95,11 +98,12 @@ Rules:
 A sidebar window, 760 x 600, full height sidebar under the traffic lights (transparent title bar).
 
 - **Sidebar** (208pt, native sidebar material): the mark at 30pt plus "Murmur" at the top, one row per page (SF Symbol + label, 32pt tall, 8pt corners), the live hotkey hint at the bottom. Selected row: semibold, primary text, primary at 10% fill. Hover: primary at 5% fill.
-- **Pages:** General (hotkey, microphone, context), Models (transcription, polishing), About (version, permissions, config file).
+- **Pages:** General (hotkey, language, microphone, context), Models (transcription, polishing), About (version, permissions, config file).
 - **Page header:** New York 30pt title, one sentence in Muted under it.
 - **Hotkey panel:** the one Ink panel in the window. 18pt corners, keycaps in SF Mono 18pt on white at 8%, a Paper capsule "Change" button. While recording: pulsing red dot and "Press any key or combination".
 - **Sections:** semibold 13pt title above a container with 14pt corners, primary at 4% fill, primary at 9% border. Rows: title 13pt medium, explanation 11.5pt Muted on the left, control on the right.
-- **Controls** are native (menus, switches, sliders, buttons). Switches and sliders are tinted Murmur Red.
+- **Language:** all seven languages always visible as buttons, four per row, equal width, 32pt tall, 8pt corners. Unselected: primary at 12% border, primary at 5% fill on hover. Selected: semibold, Ink fill with Paper text in light mode, Paper fill with Ink text in dark mode (the Change button's pair). No dropdown: switching language is frequent.
+- **Controls** are native switches, sliders and buttons, tinted Murmur Red where they have a tint. Dropdowns are the one custom control (`SelectMenu`): current value in 13pt medium plus a Muted `chevron.up.chevron.down`, 30pt tall, 8pt corners, primary at 3% fill (7% on hover) and 12% border. They open a native menu with a checkmark on the current option. No system blue popup buttons.
 
 ## Motion
 
