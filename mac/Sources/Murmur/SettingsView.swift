@@ -297,8 +297,8 @@ private struct ModelsPage: View {
 
     private var transcriptionDetail: String {
         store.transcriptionBackend == "groq"
-            ? "Uses whisper-large-v3 via Groq. Requires a Groq API key. Same latency, higher accuracy than local turbo."
-            : "Runs mlx-whisper on your Mac. No internet required."
+            ? "Uses whisper-large-v3 on Groq's servers. Needs a Groq API key and internet."
+            : "Runs on your Mac, no internet needed. Parakeet for English, French, German, Italian and Spanish; Whisper for Swedish and Hungarian."
     }
 
     private var polishingDetail: String {
@@ -380,7 +380,7 @@ private struct DictionaryPage: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Spell these my way")
                         .font(.system(size: 13, weight: .medium))
-                    Text("Names, brands and jargon Murmur gets wrong. They are hints to the transcriber, so add the words it actually misses.")
+                    Text("Names, brands and jargon Murmur gets wrong. Murmur fixes them to your spelling when it cleans up the text, so add the words it actually misses.")
                         .font(.system(size: 11.5))
                         .foregroundStyle(Brand.muted)
                         .fixedSize(horizontal: false, vertical: true)

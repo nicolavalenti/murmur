@@ -15,6 +15,7 @@ async def polish(
     app_bundle_id: str | None = None,
     app_name: str | None = None,
     language: str | None = None,
+    vocabulary: list[str] | None = None,
 ) -> str:
     """Send transcript through an LLM (Groq or OpenRouter) for cleanup.
 
@@ -64,12 +65,27 @@ async def polish(
         # The base prompt and its examples are English. Without this, models
         # tend to "fix" a non-English transcript into English. English
         # dictations get no extra line, so their output stays as it was.
+        # Worded as "usually", not "is": Parakeet detects the spoken language
+        # itself, so an English sentence can arrive while Italian is selected,
+        # and the model must not translate it to match the setting.
         system_prompt = (
             system_prompt
-            + f"\n\nThe transcript is in {language}. Apply every rule above "
-            f"in {language}: keep the output in {language}, use {language} "
-            "punctuation and capitalization conventions, and remove "
-            f"{language} filler words. Never translate."
+            + f"\n\nThe user usually dictates in {language}, but keep the "
+            "transcript in whatever language it is actually in. Apply every rule "
+            "above in that language, with its own punctuation, capitalization and "
+            "filler words. Never translate, not even part of it. People often mix "
+            "languages in one sentence (Italian with English words or phrases): "
+            "keep every word in the language it was spoken in."
+        )
+    if vocabulary:
+        # The user's Dictionary. Parakeet takes no word hints, so this is
+        # where those spellings get enforced for most languages.
+        system_prompt = (
+            system_prompt
+            + "\n\nThe user's dictionary, spelled exactly as they want: "
+            + ", ".join(vocabulary)
+            + ". When a word in the transcript sounds like one of these, use "
+            "this spelling. Never add these words otherwise."
         )
     if context_snippet and context_snippet.strip():
         # Context is wrapped in tags so the model treats it as reference material,

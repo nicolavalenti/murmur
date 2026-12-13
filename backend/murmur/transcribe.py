@@ -71,6 +71,28 @@ async def transcribe_groq(
     return (resp.json().get("text") or "").strip()
 
 
+def transcribe_parakeet(audio: np.ndarray, model: str) -> str:
+    """Run Parakeet (parakeet-mlx) on 16kHz mono float32 audio.
+
+    Parakeet detects the language itself and takes no vocabulary prompt; the
+    user's dictionary reaches the polish step instead. Greedy decoding: the
+    beam mode needed for word boosting measured ~3.5x slower (200ms to
+    700-900ms) with no accuracy gain on real speech.
+    """
+    import mlx.core as mx
+    from parakeet_mlx import from_pretrained
+    from parakeet_mlx.audio import get_logmel
+
+    if audio.size < 1600:  # less than 100ms at 16kHz
+        return ""
+    key = f"parakeet:{model}"
+    if key not in _LOADED:
+        _LOADED[key] = from_pretrained(model)
+    m = _LOADED[key]
+    mel = get_logmel(mx.array(audio.astype(np.float32, copy=False)), m.preprocessor_config)
+    return (m.generate(mel)[0].text or "").strip()
+
+
 def transcribe(
     audio: np.ndarray,
     model: str,

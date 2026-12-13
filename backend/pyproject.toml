@@ -5,6 +5,8 @@ description = "Local voice-to-text dictation for macOS — Python backend"
 requires-python = ">=3.11,<3.14"
 dependencies = [
     "mlx-whisper>=0.4.0",
+    # Local engine for en/fr/de/it/es (benchmarked 2026-12-13, see transcribe.py).
+    "parakeet-mlx==0.8.1",
     "sounddevice>=0.4.7",
     "numpy>=1.26",
     "fastapi>=0.110",

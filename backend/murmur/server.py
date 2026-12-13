@@ -6,6 +6,7 @@ import re
 import time
 from typing import Any
 
+import numpy as np
 import pyperclip
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -16,7 +17,7 @@ from . import net
 from .audio import Recorder
 from .polish import polish, GROQ_URL
 from .streaming import StreamingConfig, StreamingTranscriber
-from .transcribe import transcribe, transcribe_groq
+from .transcribe import transcribe, transcribe_groq, transcribe_parakeet
 from .vad import trim_silence
 
 app = FastAPI(title="murmur", version="0.1.0")
@@ -100,6 +101,51 @@ def _recycle_transcribe_pool(reason: str) -> None:
     _last_transcribe_future = None
     # wait=False is essential: don't block on the zombie.
     old.shutdown(wait=False)
+
+
+def _local_engine(language: str) -> str:
+    """Which on-device engine handles this language (config.py has the
+    benchmark behind the split)."""
+    if _cfg.get("parakeet_model") and language in (_cfg.get("parakeet_languages") or []):
+        return "parakeet"
+    return "whisper"
+
+
+def _transcribe_local(audio: np.ndarray, extra_vocabulary: list[str] | None) -> tuple[str, str]:
+    """Runs on the transcribe pool thread. Returns (text, engine used).
+    A Parakeet failure (missing package, bad download) falls back to Whisper
+    so a dictation is never lost to the engine switch."""
+    language = _cfg.get("language", "en")
+    if _local_engine(language) == "parakeet":
+        try:
+            return transcribe_parakeet(audio, _cfg["parakeet_model"]), "parakeet"
+        except Exception as e:
+            print(f"[murmur] parakeet failed, using whisper: {type(e).__name__}: {e}")
+    text = transcribe(
+        audio,
+        model=_cfg["whisper_model"],
+        sample_rate=_cfg["sample_rate"],
+        language=language,
+        vocabulary=_cfg.get("vocabulary") or None,
+        extra_vocabulary=extra_vocabulary,
+    )
+    return text, "whisper"
+
+
+def _warm_local_engine() -> None:
+    """Load the current language's engine before the first dictation needs
+    it, by transcribing half a second of silence. Queued on the same
+    single-worker pool so it never runs alongside a real transcribe in Metal.
+    Deliberately not tracked in _last_transcribe_future: a dictation that
+    arrives mid-warm should queue behind it, not recycle the pool."""
+    if _cfg.get("transcription_backend", "local") != "local":
+        return
+    try:
+        t = time.perf_counter()
+        _, engine = _transcribe_local(np.zeros(8000, dtype=np.float32), None)
+        print(f"[murmur] warmed {engine} in {int((time.perf_counter() - t) * 1000)}ms")
+    except Exception as e:
+        print(f"[murmur] warm-up failed: {type(e).__name__}: {e}")
 
 
 class TranscriptResponse(BaseModel):
@@ -269,8 +315,11 @@ async def update_settings(patch: SettingsPatch) -> dict[str, Any]:
             detail=f"unsupported language {updates['language']!r}; "
             f"expected one of {sorted(config_module.LANGUAGES)}",
         )
+    engine_before = (_cfg.get("transcription_backend"), _local_engine(_cfg.get("language", "en")))
     _cfg = {**_cfg, **updates}
     config_module.save(_cfg)
+    if (_cfg.get("transcription_backend"), _local_engine(_cfg.get("language", "en"))) != engine_before:
+        _transcribe_pool.submit(_warm_local_engine)
     return await get_settings()
 
 
@@ -423,6 +472,7 @@ async def stop_recording(body: StopRequest | None = None) -> TranscriptResponse:
         if app_name or app_bundle_id:
             print(f"[murmur] app context — name: {app_name!r}  bundle: {app_bundle_id!r}")
 
+        local_engine: str | None = None  # set when the on-device path runs
         tb = _cfg.get("transcription_backend", "local")
         if streamed_text is not None:
             # Streaming finalize succeeded — skip the batch transcribe entirely.
@@ -455,18 +505,11 @@ async def stop_recording(body: StopRequest | None = None) -> TranscriptResponse:
                     reason="previous transcribe still running on entry"
                 )
             cf_future = _transcribe_pool.submit(
-                lambda: transcribe(
-                    audio,
-                    model=_cfg["whisper_model"],
-                    sample_rate=_cfg["sample_rate"],
-                    language=_cfg.get("language", "en"),
-                    vocabulary=_cfg.get("vocabulary") or None,
-                    extra_vocabulary=context_nouns or None,
-                )
+                _transcribe_local, audio, context_nouns or None
             )
             _last_transcribe_future = cf_future
             try:
-                raw = await asyncio.wait_for(
+                raw, local_engine = await asyncio.wait_for(
                     asyncio.wrap_future(cf_future),
                     timeout=_TRANSCRIBE_TIMEOUT_S,
                 )
@@ -512,6 +555,7 @@ async def stop_recording(body: StopRequest | None = None) -> TranscriptResponse:
                         app_bundle_id=app_bundle_id,
                         app_name=app_name,
                         language=config_module.LANGUAGES.get(_cfg.get("language", "en")),
+                        vocabulary=_cfg.get("vocabulary") or None,
                     )
                 except Exception as e:
                     # A polish failure (provider down, rate limit, no network)
@@ -566,6 +610,8 @@ async def stop_recording(body: StopRequest | None = None) -> TranscriptResponse:
         if polish_error is not None:
             polish_label += f" (failed: {polish_error[:40]})"
         transcribe_label = f"transcribe: {elapsed['transcribe']}ms"
+        if local_engine:
+            transcribe_label += f" ({local_engine}, {_cfg.get('language', 'en')})"
         if streamed_text is not None:
             transcribe_label += f" (streamed, {stream_metrics['chunks']} chunks)"
         elif stream_error is not None:
@@ -626,6 +672,10 @@ async def stop_recording(body: StopRequest | None = None) -> TranscriptResponse:
         # have already replaced us — don't stomp its registration.
         if _active_stop is asyncio.current_task():
             _active_stop = None
+
+
+# Load the local engine in the background as soon as the server starts.
+_transcribe_pool.submit(_warm_local_engine)
 
 
 def main() -> None:

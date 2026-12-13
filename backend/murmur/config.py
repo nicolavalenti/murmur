@@ -21,6 +21,15 @@ LANGUAGES: dict[str, str] = {
 
 DEFAULTS: dict[str, Any] = {
     "whisper_model": "mlx-community/whisper-large-v3-turbo",
+    # Local engine per language. Parakeet for these, Whisper (whisper_model)
+    # for the rest. Benchmarked 2026-12-13 on FLEURS (15 clips per language,
+    # word error rate, median time per ~10s clip on this Mac):
+    #   whisper-small   en 7.4%  it 6.2%  sv 27.0%  hu 40.9%  240-440ms
+    #   large-v3-turbo  en 5.2%  it 3.2%  sv 10.8%  hu 13.6%  700-810ms
+    #   parakeet v3     en 5.2%  it 1.9%  sv 20.8%  hu 18.5%  185-245ms
+    # fr/de/es were not measured; Parakeet v3 supports them.
+    "parakeet_model": "mlx-community/parakeet-tdt-0.6b-v3",
+    "parakeet_languages": ["en", "fr", "de", "it", "es"],
     "openrouter_api_key": os.environ.get("OPENROUTER_API_KEY", ""),
     "groq_api_key": os.environ.get("GROQ_API_KEY", ""),
     # Groq retired llama-4-scout on 2026-07-17. Tested 2026-12-12 on the v3
