@@ -16,9 +16,14 @@ murmur-server
 # One-shot CLI transcription (microphone → stdout)
 murmur-cli
 
-# Reinstall after dependency changes
-pip install -e .
+# Install the exact versions known to work (requirements.lock), then Murmur itself
+pip install -r requirements.lock && pip install -e . --no-deps
+
+# After an intentional upgrade that works, refresh the lock
+pip freeze --exclude-editable > requirements.lock
 ```
+
+`pyproject.toml` lists what Murmur needs; `requirements.lock` pins every package, including indirect ones, to versions that ran together. Install from the lock so a reinstall can't pull a version that breaks something. `requirements.txt` is a stale copy from the first release (no parakeet-mlx); don't use it.
 
 ### Mac app (Swift)
 

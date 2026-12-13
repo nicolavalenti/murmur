@@ -612,6 +612,8 @@ async def stop_recording(body: StopRequest | None = None) -> TranscriptResponse:
         transcribe_label = f"transcribe: {elapsed['transcribe']}ms"
         if local_engine:
             transcribe_label += f" ({local_engine}, {_cfg.get('language', 'en')})"
+        if rec.input_name:
+            transcribe_label += f"  mic: {rec.input_name}"
         if streamed_text is not None:
             transcribe_label += f" (streamed, {stream_metrics['chunks']} chunks)"
         elif stream_error is not None:

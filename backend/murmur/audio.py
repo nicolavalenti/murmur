@@ -17,6 +17,7 @@ class Recorder:
         self._stream: sd.InputStream | None = None
         self._lock = threading.Lock()
         self._watchdog: threading.Timer | None = None
+        self.input_name: str | None = None  # the mic this recording used
 
     def _callback(self, indata, frames, time_info, status) -> None:
         if status:
@@ -29,6 +30,18 @@ class Recorder:
         if self._stream is not None:
             raise RuntimeError("recorder already running")
         self._frames = []
+        # Follow the Mac's current input. PortAudio snapshots devices (and
+        # which one is the default) when it starts, so without this Murmur
+        # keeps recording from the old mic after you switch to earbuds.
+        # Re-reading costs ~3ms (measured 2026-12-13) and is only safe with
+        # no stream open, which holds here: the server stops any previous
+        # recorder before creating a new one.
+        try:
+            sd._terminate()
+            sd._initialize()
+            self.input_name = sd.query_devices(kind="input")["name"]
+        except Exception as e:
+            print(f"[audio] device refresh failed, using the last known default: {e}")
         self._stream = sd.InputStream(
             samplerate=self.sample_rate,
             channels=1,
